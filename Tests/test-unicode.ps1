@@ -1,4 +1,4 @@
-# test-unicode.ps1
+﻿# test-unicode.ps1
 # Regression test for T-67W7: text must reach SQLite as UTF-16 (AsWideString),
 # not cp1252 best-fit (tau -> t, >= -> =, arrow and emoji -> ?), and
 # delphi-lookup must print it intact when its output is redirected.
@@ -14,7 +14,7 @@
 # Usage: Tests\test-unicode.ps1 [-BinDir <dir with delphi-indexer.exe and delphi-lookup.exe>]
 #   Default BinDir is the repo root (fresh build). Pass -BinDir W:\bin to see
 #   the deployed binaries fail.
-# Requires: W:\bin\sqlite3.exe
+# Requires: bin\sqlite3.exe
 # Exit code 0 on success, non-zero on failure.
 
 param(
@@ -24,7 +24,7 @@ param(
 $repo    = Split-Path -Parent $PSScriptRoot
 $indexer = Join-Path $BinDir 'delphi-indexer.exe'
 $lookup  = Join-Path $BinDir 'delphi-lookup.exe'
-$sqlite  = 'W:\bin\sqlite3.exe'
+$sqlite  = Join-Path $PSScriptRoot '..\bin\sqlite3.exe'
 $fixture = Join-Path $PSScriptRoot 'fixtures\unicode'
 
 foreach ($f in $indexer, $lookup, $sqlite) {

@@ -1,21 +1,13 @@
-# test-truncation.ps1
-# Regression test for T-5AF2: TruncateAtImplementation (FTS-only indexing)
-# must cut every unit after its top-level 'implementation' line.
-#
-# Verifies, by indexing Tests\fixtures\truncation into a temporary database:
-#   1. A one-line {$ifdef X}..{$endif} does not leave the conditional depth
-#      open (OneLineCond.pas): interface symbols indexed, implementation-only
-#      ones not
-#   2. 'implementation' inside a { } comment does not end the interface, and
-#      directive-like text in a string or after // is not counted
-#      (CommentedImpl.pas)
-#   3. A database already marked by T-67W7 (format v1) is reindexed by the
-#      next incremental pass, because the truncation change bumped the format
+﻿# test-truncation.ps1
+# Regression fixtures originally added for truncation now verify full-source AST.
+# Directive-like strings and commented implementation tokens must not hide real
+# declarations, and helpers in implementation must be searchable. Also verifies
+# migration from older index formats on the next incremental indexing pass.
 #
 # Usage: Tests\test-truncation.ps1 [-BinDir <dir with delphi-indexer.exe>]
 #   Default BinDir is the repo root (fresh build). Pass -BinDir W:\bin to see
 #   the deployed binary fail.
-# Requires: W:\bin\sqlite3.exe
+# Requires: bin\sqlite3.exe
 # Exit code 0 on success, non-zero on failure.
 
 param(
@@ -23,7 +15,7 @@ param(
 )
 
 $indexer = Join-Path $BinDir 'delphi-indexer.exe'
-$sqlite  = 'W:\bin\sqlite3.exe'
+$sqlite  = Join-Path $PSScriptRoot '..\bin\sqlite3.exe'
 $fixture = Join-Path $PSScriptRoot 'fixtures\truncation'
 
 foreach ($f in $indexer, $sqlite) {
@@ -58,11 +50,11 @@ try {
     Assert-Test 'indexer exits 0 on the fixtures' { $LASTEXITCODE -eq 0 }
 
     Assert-Test 'one-line conditional: interface procedure indexed' { Has-Symbol 'OneLineVisible' }
-    Assert-Test 'one-line conditional: implementation-only helper NOT indexed' { -not (Has-Symbol 'OneLineHiddenHelper') }
+    Assert-Test 'one-line conditional: implementation-only helper indexed' { Has-Symbol 'OneLineHiddenHelper' }
 
     Assert-Test 'commented implementation: procedure after the comment indexed' { Has-Symbol 'CommentedVisible' }
     Assert-Test 'commented implementation: constant with directive-like string indexed' { Has-Symbol 'CommentedFakeDirective' }
-    Assert-Test 'commented implementation: implementation-only helper NOT indexed' { -not (Has-Symbol 'CommentedHiddenHelper') }
+    Assert-Test 'commented implementation: implementation-only helper indexed' { Has-Symbol 'CommentedHiddenHelper' }
 
     # A database indexed with the T-67W7 binaries (text_encoding='utf16', no
     # index_format) is format v1: the next incremental pass must reindex it.

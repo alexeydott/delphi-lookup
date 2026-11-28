@@ -12,7 +12,7 @@ import time
 from collections import Counter
 from contextlib import closing
 
-INSTALL = Path(r'D:\Embarcadero RAD Studio\23.0\tools\delphi-lookup')
+INSTALL = Path(os.environ.get('DELPHI_LOOKUP_HOME', r'D:\Embarcadero RAD Studio\23.0\tools\delphi-lookup'))
 STATE = INSTALL / 'local-index'
 ROOTS = [
     (r'D:\projects\externals\devexpress\dxvcl23\source', 'third_party'),

@@ -232,12 +232,8 @@ begin
     try
       FileContent.LoadFromFile(AFilePath);
 
-      // If embeddings are enabled, keep full content for richer semantic search
-      // Otherwise, truncate at implementation section for FTS-only indexing
-      if FIncludeImplementation then
-        Result := FileContent.Text
-      else
-        Result := FileContent.Text;
+      // AST extraction needs implementation declarations in every search mode.
+      Result := FileContent.Text;
     finally
       FileContent.Free;
     end;

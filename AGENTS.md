@@ -98,3 +98,18 @@ SQL-присваивания в отдельном фрагменте — зап
 исходников; координаты и текст остаются из оригинального файла.
 После изменений include-файлов или компиляторных defines выполнять обновление
 с `--force`: обычная инкрементальная проверка отслеживает изменения самих `.pas`.
+
+### Сборка форка
+
+Основной remote: https://github.com/alexeydott/delphi-lookup.
+DelphiAST подключён как закреплённый submodule из
+https://github.com/alexeydott/DelphiAST; перед сборкой выполнять
+`git submodule update --init --recursive`.
+
+Сборка всех трёх утилит и ASTCoverage на Delphi 23.0 Win64 Release:
+`powershell -File Tools\build-local.ps1`.
+Для установки с резервной копией EXE/DLL добавить `-Install`.
+Пути меняются параметрами `-DelphiRoot` и `-InstallDir`.
+Базы при установке не заменяются. Проверка установленной копии:
+`python Tests\test-tools-smoke.py --bin-dir "D:\Embarcadero RAD Studio\23.0\tools\delphi-lookup"`.
+`DELPHI_LOOKUP_HOME` задаёт другую установку для index-local-sources.py.

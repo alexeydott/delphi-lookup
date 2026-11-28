@@ -2504,7 +2504,8 @@ const
   ///   0: text bound as AnsiString, degraded to cp1252 best-fit
   ///   1: text bound as UTF-16 (T-67W7; also marked text_encoding='utf16')
   ///   2: TruncateAtImplementation counts conditionals per directive (T-5AF2)
-  INDEX_FORMAT = 2;
+  ///   3: full implementation AST and current DelphiAST grammar
+  INDEX_FORMAT = 3;
 
 class procedure TDatabaseBuilder.MigrateIndexFormat(AConnection: TFDConnection);
 var

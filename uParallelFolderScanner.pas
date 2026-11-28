@@ -498,11 +498,8 @@ begin
     try
       FileContent.LoadFromFile(AFilePath);
 
-      // Truncate at implementation if not including full content
-      if FIncludeImplementation then
-        Result := FileContent.Text
-      else
-        Result := FileContent.Text;
+      // AST extraction needs implementation declarations in every search mode.
+      Result := FileContent.Text;
     finally
       FileContent.Free;
     end;

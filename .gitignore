@@ -134,3 +134,7 @@ framework-overrides.json
 !bin/*.exe
 !bin/README.md
 !bin/LICENSES.md
+
+# Delphi MSBuild generated resource inputs
+*.vrc
+*.$manifest
