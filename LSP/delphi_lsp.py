@@ -105,7 +105,8 @@ class Server:
                         raise
                 self.native = NativeSession(start_peer, self.restore_native_documents, self.log,
                     self.args.native_restart_attempts, self.args.native_timeout, self.args.native_health_interval,
-                    {'textDocument': {'uri': config['settings']['project']}, 'position': {'line': 0, 'character': 0}})
+                    {'textDocument': {'uri': config['settings']['project']}, 'position': {'line': 0, 'character': 0}},
+                    prepare=self.prepare_native_documents)
                 await self.native.start()
                 capabilities = {key: value for key, value in self.native.capabilities.items()
                                 if key in NATIVE_METHODS.values()}
@@ -177,6 +178,7 @@ class Server:
         peer.replayed_documents = replayed
         for uri in sorted(set(replayed) - set(states)):
             replayed.pop(uri, None)
+            getattr(peer, 'prepared_documents', {}).pop(uri, None)
             await peer.notify('textDocument/didClose', {'textDocument': {'uri': uri}})
         for uri, version in sorted(states.items()):
             try:
@@ -195,6 +197,32 @@ class Server:
             else:
                 await peer.notify('textDocument/didOpen', {'textDocument': {
                     'uri': uri, 'languageId': 'pascal', 'version': native_version, 'text': text}})
+        await self.prepare_native_documents(peer, {uri: value[0] for uri, value in replayed.items()})
+
+    async def prepare_native_documents(self, peer, versions=None):
+        # DelphiLSP can acknowledge didOpen without building the module's model.
+        # In particular, another module can still see the disk declaration after
+        # replay. A per-document request processes each overlay before binding at
+        # the original use site. A null hover is a valid synchronization response.
+        if not peer.capabilities.get('hoverProvider'):
+            return
+        if not hasattr(peer, 'document_sync_lock'):
+            peer.document_sync_lock = asyncio.Lock()
+            peer.prepared_documents = {}
+        # Bound the entire phase, including concurrent callers waiting for the
+        # same preparation, rather than allowing one timeout per open document.
+        async with asyncio.timeout(self.args.native_timeout):
+            async with peer.document_sync_lock:
+                selected = self.native_documents if versions is None else versions
+                pending = [(d['path'].as_uri(), selected.get(d['path'].as_uri()))
+                           for d in list(self.documents.values())]
+                for uri, version in pending:
+                    if version is None or peer.prepared_documents.get(uri) == version:
+                        continue
+                    await peer.request('textDocument/hover', {
+                        'textDocument': {'uri': uri}, 'position': {'line': 0, 'character': 0}},
+                        self.args.native_timeout)
+                    peer.prepared_documents[uri] = version
 
     async def prepare_navigation(self, method, params):
         if not method.startswith('textDocument/'):
@@ -256,8 +284,9 @@ class Server:
         if method.startswith('textDocument/did'):
             self.update_document(method, params)
             if self.native:
-                uri = params['textDocument']['uri']
+                uri = path_from_uri(params['textDocument']['uri']).as_uri()
                 forwarded = copy.deepcopy(params)
+                forwarded['textDocument']['uri'] = uri
                 native_method = method
                 if method == 'textDocument/didOpen' and uri in self.native_documents:
                     native_method = 'textDocument/didChange'
@@ -268,6 +297,7 @@ class Server:
                     self.native_documents[uri] = version
                 if method == 'textDocument/didClose':
                     self.native_documents.pop(uri, None)
+                    getattr(getattr(self.native, 'peer', None), 'prepared_documents', {}).pop(uri, None)
                 await self.native.notify(native_method, forwarded)
             return None
         if method == 'workspace/didChangeWatchedFiles':

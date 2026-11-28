@@ -326,6 +326,36 @@ class ContractTests(unittest.TestCase):
             ntdll.NtResumeProcess(handle)
             kernel.CloseHandle(handle)
 
+    def test_first_cross_unit_definition_after_replay_is_native(self):
+        client = self.start(hybrid=True, native=True, restarts=1, health=0)
+        self.initialize(client)
+        unit_text = self.unit.read_text().replace('interface\n', 'interface\ntype TRecoveryOnly = class end;\n')
+        main_text = self.main.read_text().replace('var A: Integer;', 'var A: TRecoveryOnly;')
+        for path, text in [(self.main, main_text), (self.unit, unit_text)]:
+            client.notify('textDocument/didOpen', {'textDocument': {'uri':path.as_uri(),
+                'version':7, 'languageId':'pascal', 'text':text}})
+        params = {'textDocument': {'uri':self.main.as_uri()}, 'position': {'line':2, 'character':10}}
+        navigation = {'method':'textDocument/definition', 'params':params}
+        self.assertEqual(client.result('delphi/navigation', navigation)['backend'], 'native')
+        original = client.result('delphi/indexStatus')
+        os.kill(original['native']['pid'], signal.SIGTERM)
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            status = client.result('delphi/indexStatus')
+            if status['native']['pid'] != original['native']['pid'] and status['native']['restart']['state'] == 'connected':
+                break
+            time.sleep(.1)
+        self.assertEqual(status['native']['restart']['state'], 'connected', status)
+        self.assertEqual(status['native']['restart']['attemptsUsed'], 1)
+        # No client declaration/module request or read retry may prepare the model.
+        result = client.result('delphi/navigation', navigation)
+        self.assertEqual(result['backend'], 'native', result)
+        self.assertFalse(result['approximate'])
+        self.assertIn('MathUnit.pas', result['result']['uri'])
+        self.assertEqual(result['result']['range']['start']['line'], 1)
+        self.assertNotIn('TRecoveryOnly', self.unit.read_text())
+        self.assertNotIn('TRecoveryOnly', self.main.read_text())
+
     def test_broken_index_does_not_disable_native_navigation(self):
         broken = self.root / 'broken.db'
         broken.write_bytes(b'not a SQLite database')

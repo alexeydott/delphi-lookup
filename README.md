@@ -83,6 +83,14 @@ project configuration** and replays open documents, including unsaved text and
 changes received during recovery. Concurrent failures share one replacement
 process. Cancelling a query does not cancel backend recovery.
 
+After replay, the server also waits for DelphiLSP to process each open buffer
+before reporting the replacement as connected. This keeps the first cross-unit
+navigation request usable even for declarations that exist only in unsaved text.
+The same preparation runs for changed buffer versions before navigation; it is
+shared by concurrent requests and cached per native process and document version.
+The entire preparation phase is bounded by `native_timeout`, and a timeout uses
+the same restart budget. Clients do not need extra declaration-module requests.
+
 | Setting | CLI option | Default |
 | --- | --- | --- |
 | Total restart attempts per session | `--native-restart-attempts` | `3` |
@@ -234,6 +242,7 @@ python Tests\test-tools-smoke.py
 python Tests\test-lsp-contract.py
 python Tests\test-lsp-transport.py
 python Tests\test-lsp-restart.py
+python Tests\test-lsp-model-sync.py
 # Run the MCP test with the interpreter containing the MCP SDK:
 & 'D:\Embarcadero RAD Studio\23.0\tools\delphi-lookup\.venv-mcp\Scripts\python.exe' Tests\test-lsp-mcp.py
 ```

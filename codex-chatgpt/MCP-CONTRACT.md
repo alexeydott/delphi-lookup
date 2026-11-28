@@ -52,6 +52,15 @@ errors. Native `restart` status includes `maxAttempts`, `attemptsUsed`,
 `attemptsRemaining`, `state`, `lastReason`, response timeout and health interval.
 Additional diagnostic fields may be added without changing existing meanings.
 
+A recovered native process is marked connected after its open-buffer compiler
+models have been prepared. No client declaration-module query is required before
+navigation. Preparation has one `native_timeout` for the whole document batch;
+failures share the existing restart budget. The adapter's navigation deadline is
+`max(60, (native_timeout * 3 + 10) * (native_restart_attempts + 1) + 15)` seconds
+(295 seconds at defaults), allowing initialization, buffer preparation, the
+navigation request, process shutdown and backoff. Configure the MCP client's
+tool deadline above that bound.
+
 `delphi_connect` selects one compiler project model. Calling it again closes the
 previous session; concurrent calls belonging to the retired session fail rather
 than mixing results from two worktrees. Separate MCP sessions can index the same

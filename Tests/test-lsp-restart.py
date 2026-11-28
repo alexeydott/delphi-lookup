@@ -144,6 +144,26 @@ class RestartTests(unittest.IsolatedAsyncioTestCase):
         finally:
             await session.close()
 
+    async def test_preparation_timeout_uses_the_same_restart_budget(self):
+        peers = []
+        async def factory():
+            peer = Peer()
+            peers.append(peer)
+            return peer
+        async def prepare(peer):
+            if peer is peers[0]:
+                raise asyncio.TimeoutError('compiler-model preparation timed out')
+        async def noop(*args): pass
+        session = NativeSession(factory, noop, noop, max_attempts=1, health_interval=0, prepare=prepare)
+        await session.start()
+        try:
+            result = await session.request('textDocument/definition', {})
+            self.assertEqual(result['method'], 'textDocument/definition')
+            self.assertEqual(len(peers), 2)
+            self.assertEqual(session.status()['attemptsUsed'], 1)
+        finally:
+            await session.close()
+
     async def test_zero_budget_disables_restart(self):
         async def factory(): return Peer()
         async def noop(*args): pass

@@ -26,7 +26,7 @@ class Bridge:
         self.versions = {}
         self.notifications = deque(maxlen=100)
         self.lock = asyncio.Lock()
-        self.navigation_timeout = 195
+        self.navigation_timeout = 295
 
     async def notify(self, message):
         self.notifications.append(message)
@@ -53,7 +53,7 @@ class Bridge:
             if not Path(delphi_root).is_absolute() or (settings_file and not Path(settings_file).is_absolute()) or (native_lsp and not Path(native_lsp).is_absolute()):
                 raise ValueError('Pass absolute IDE and project settings paths')
             await self.close()
-            self.navigation_timeout = max(60, (native_timeout * 2 + 5) * (native_restart_attempts + 1) + 15)
+            self.navigation_timeout = max(60, (native_timeout * 3 + 10) * (native_restart_attempts + 1) + 15)
             self.workspace = selected.resolve()
             options = argparse.Namespace(lookup_home=self.home, database=self.database,
                 delphi_root=Path(delphi_root).resolve(), native_lsp=Path(native_lsp).resolve() if native_lsp else None,

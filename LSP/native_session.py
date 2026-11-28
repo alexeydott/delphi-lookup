@@ -6,8 +6,9 @@ from transport import RpcError
 
 
 class NativeSession:
-    def __init__(self, factory, replay, log, max_attempts=3, timeout=20, health_interval=30, health_params=None):
+    def __init__(self, factory, replay, log, max_attempts=3, timeout=20, health_interval=30, health_params=None, prepare=None):
         self.factory, self.replay, self.log = factory, replay, log
+        self.prepare = prepare
         self.max_attempts, self.timeout, self.health_interval = max_attempts, timeout, health_interval
         self.health_params = health_params
         self.peer = None
@@ -99,6 +100,8 @@ class NativeSession:
             if peer is None:
                 raise RpcError(-32001, 'Native backend unavailable; inspect restart status')
             try:
+                if self.prepare is not None:
+                    await self.prepare(peer)
                 return await peer.request(method, params, self.timeout if timeout is None else timeout)
             except (RpcError, asyncio.TimeoutError, OSError) as error:
                 # An ordinary JSON-RPC error proves the peer is responding; do

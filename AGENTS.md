@@ -135,6 +135,11 @@ in `delphi_status`. Recovery preserves the selected IDE/configuration and replay
 unsaved buffers. A zero attempt budget disables recovery; a zero health interval
 disables idle heartbeat checks. Reconnect to reset the session budget.
 
+Recovery processes the replayed buffers in the compiler model before reporting
+the replacement as connected. Navigate at the original use site without client
+warmup queries. Changed buffer versions are prepared once per native process;
+the whole phase shares one `native_timeout` and the existing restart budget.
+
 ### Codex and ChatGPT Desktop setup
 
 Use `powershell -ExecutionPolicy Bypass -File codex-chatgpt\install.ps1` to build,
