@@ -50,6 +50,15 @@ Status includes `apiVersion`, the selected IDE/native executable/compiler DLL,
 native capabilities, project snapshot states, the shared database path and index
 errors. Native `restart` status includes `maxAttempts`, `attemptsUsed`,
 `attemptsRemaining`, `state`, `lastReason`, response timeout and health interval.
+
+Project status also exposes optional `target`, `contextFingerprint`,
+`contextValid` and `requiresReconnect` fields. Indexing uses the same selected
+IDE/project configuration as native navigation, including `index_only` sessions.
+An explicit `settings_file` is required when automatic selection is missing or
+ambiguous. Include dependencies are refreshed automatically; a changed project
+configuration requires regenerated IDE settings and reconnection. After that
+change is detected, project search hides the previous index and navigation
+returns an explicit reconnection error. Details: [index context](../docs/INDEX-CONTEXT.md).
 Additional diagnostic fields may be added without changing existing meanings.
 
 A recovered native process is marked connected after its open-buffer compiler

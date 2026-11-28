@@ -121,6 +121,8 @@ class ContractTests(unittest.TestCase):
             command += ['--hybrid', '--lookup-home', REPO, '--state-home', self.root / self.id().split('.')[-1]]
             if not native:
                 command += ['--index-only']
+                if index:
+                    command += ['--settings', self.config]
             else:
                 command += ['--settings', self.config, '--native-timeout', str(timeout),
                             '--native-restart-attempts', str(restarts), '--native-health-interval', str(health)]

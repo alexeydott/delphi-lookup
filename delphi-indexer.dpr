@@ -32,6 +32,7 @@ uses
   uConfig in 'uConfig.pas',
   uFolderScanner in 'uFolderScanner.pas',
   uParallelFolderScanner in 'uParallelFolderScanner.pas',
+  uIndexContext in 'uIndexContext.pas',
   uASTProcessor in 'uASTProcessor.pas',
   uParallelASTProcessor in 'uParallelASTProcessor.pas',
   uChangeDetector in 'uChangeDetector.pas',
@@ -61,6 +62,7 @@ uses
 var
   // Parameter manager for config file + command line
   PM: TParameterManager;
+  IndexContext: TIndexContext;
 
   // Embedding configuration
   EmbeddingProvider: string;
@@ -142,6 +144,7 @@ begin
   WriteLn('  -h, --help           : Show this help message');
   WriteLn('  --list-folders       : List all indexed folders in database');
   WriteLn('  --reindex-all        : Reindex all registered folders (uses stored category)');
+  WriteLn('  --index-context FILE : Resolved IDE/project context (requires a dedicated --database)');
   WriteLn('  --force              : Force full reindex (ignore timestamps/hashes)');
   WriteLn('  --buffer-size <n>    : Chunks before checkpoint (default: 500)');
   WriteLn('  --legacy             : Use legacy mode (all in memory, then save)');
@@ -1261,7 +1264,7 @@ begin
   Stopwatch.Reset;
   Stopwatch.Start;
 
-  ASTProcessor := TASTProcessor.Create;
+  ASTProcessor := TASTProcessor.Create(IndexContext);
   try
     CodeChunks := ASTProcessor.ProcessFiles(FilesToProcess);
     Step2Ms := Stopwatch.ElapsedMilliseconds;
@@ -1444,7 +1447,7 @@ begin
   WriteLn('Step 3: Initializing database...');
 
   DatabaseBuilder := TDatabaseBuilder.Create;
-  ASTProcessor := TASTProcessor.Create;
+  ASTProcessor := TASTProcessor.Create(IndexContext);
   ChunkBuffer := TCodeChunkList.Create;
   PendingFiles := TDictionary<string, Integer>.Create;
 
@@ -1849,7 +1852,7 @@ begin
       StepStopwatch.Reset;
       StepStopwatch.Start;
 
-      ParallelProcessor := TParallelASTProcessor.Create;
+      ParallelProcessor := TParallelASTProcessor.Create(IndexContext);
       try
         ParallelProcessor.ShowProgress := True;
         CodeChunks := ParallelProcessor.ProcessFiles(ParsedFiles);
@@ -2003,6 +2006,19 @@ end;
 begin
   try
     ParseCommandLine;
+    var ContextFile := PM.GetParameter('index-context', '');
+    if ContextFile <> '' then
+    begin
+      if not PM.HasParameter('database') then
+        raise Exception.Create('--index-context requires an explicit dedicated --database');
+      IndexContext := TIndexContext.Load(ContextFile);
+    end;
+    if ScanPackagesMode or ReindexAllMode or GenerateMappingMode or IndexCHM then
+    begin
+      if Assigned(IndexContext) then
+        raise Exception.Create('--index-context applies to one source workspace; use normal source indexing');
+      TIndexContext.PrepareDatabase(DatabaseFile, nil);
+    end;
 
     // Handle package scanning mode
     if ScanPackagesMode then
@@ -2119,6 +2135,12 @@ begin
         Halt(1);
       end;
 
+      if Assigned(IndexContext) and not SameText(ExcludeTrailingPathDelimiter(ExpandFileName(FolderPath)),
+        ExcludeTrailingPathDelimiter(ExpandFileName(IndexContext.Workspace))) then
+        raise Exception.Create('Index context workspace must match the indexed folder');
+      if TIndexContext.PrepareDatabase(DatabaseFile, IndexContext) then
+        ForceFullReindex := True;
+
       // Decision tree for processing mode:
       // 1. --force flag: use full reindex (hybrid or legacy)
       // 2. --legacy flag: use legacy full processing
@@ -2137,7 +2159,9 @@ begin
         // Falls back to ProcessFilesHybrid if database doesn't exist
         ProcessFilesIncremental;
       end;
+      if Assigned(IndexContext) then IndexContext.StoreMetadata(DatabaseFile);
     end;
+    IndexContext.Free;
 
   except
     on E: Exception do

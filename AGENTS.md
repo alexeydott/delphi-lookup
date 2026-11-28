@@ -11,8 +11,8 @@ Also use `rg` for text searches and reference checks.
 - Default IDE: `D:\Embarcadero RAD Studio\23.0` (RAD Studio 12).
 - Win64 installation: `D:\Embarcadero RAD Studio\23.0\tools\delphi-lookup`.
 - Shared database: `delphi_symbols.db` beside the installed executables. It
-  contains Delphi libraries, selected externals (`third_party`), and
-  Mappl/mappl_transport sources (`user`).
+  contains Delphi libraries and selected externals (`third_party`). Use a separate
+  context-bound database for the current project/worktree (`user`).
 - Utilities: `delphi-lookup.exe`, `delphi-indexer.exe`, `delphi-lsp-server.exe`.
 - `sqlite3.dll` and `vec0.dll` are beside the executables. FTS5 is the default;
   no external embedding service is required.
@@ -60,7 +60,7 @@ Never run concurrent indexers against one database. If search is empty or stale,
 check `--list-folders`, the database path and source freshness. The LSP server is
 built and installed; client configuration is in `claude-code/SETUP.md`.
 
-### Curated local libraries and Mappl
+### Curated local libraries
 
 Global instructions: `C:\Users\atemu\.codex\AGENTS.md`.
 Update selected folders with
@@ -93,8 +93,10 @@ compiler defines and include files. Empty units get `unit` records; standalone
 SQL assignments get `reference` records, not declarations. If an implementation
 is syntactically broken, the interface AST is retained. Class templates can be
 parsed as individual declarations without editing sources; coordinates and
-content still come from the original file. After include-file or compiler-define
-changes, refresh with `--force`: ordinary incremental checks track `.pas` files.
+content still come from the original file. Unbound standalone indexes still need
+`--force` after include/define changes. Context-bound project jobs track include
+dependencies automatically; regenerate settings and reconnect after project
+configuration changes. See `docs/INDEX-CONTEXT.md` and `--index-context` for CLI use.
 
 ### Build the fork
 
@@ -123,7 +125,12 @@ Start with `delphi_connect`, specifying an absolute workspace, the correct
 `delphi_navigation` at the original use site. Coordinates are zero-based UTF-16.
 Check `backend` and `approximate`: the index does not resolve types or overloads.
 Synchronize unsaved text with `delphi_open_document`. After external edits or a
-branch switch, use `delphi_reindex`; use `force` after include/define changes.
+branch switch, use `delphi_reindex`. Include dependencies are tracked on refresh.
+If project defines, platform, paths or IDE settings change, regenerate the
+selected `.delphilsp.json` and reconnect; inspect `contextValid` and
+`requiresReconnect` in project status. Index-only sessions require the same
+selected project context. Each job/worker uses that context without host/platform
+substitution or parsing inactive conditional branches.
 The native child receives its environment through the selected IDE's rsvars.bat.
 Never substitute another installation's DelphiLSP, compiler DLL, DCUs, source or
 browsing paths. Details and limits: README.md and claude-code/SETUP.md.

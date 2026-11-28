@@ -7,9 +7,10 @@ import subprocess
 import tempfile
 from urllib.parse import unquote
 from indexed import path_from_uri
+from index_context import expand_variables
 
 
-def native_configuration(delphi_root, executable, settings_file, workspace):
+def native_configuration(delphi_root, executable, settings_file, workspace, env=None):
     root = Path(delphi_root).resolve()
     executable = Path(executable or root / 'bin' / 'DelphiLSP.exe').resolve()
     if not executable.is_relative_to(root) or not executable.is_file():
@@ -28,6 +29,19 @@ def native_configuration(delphi_root, executable, settings_file, workspace):
     project = path_from_uri(settings['project']).resolve()
     if not project.is_relative_to(workspace.resolve()):
         raise ValueError('Native compiler project is outside the selected workspace/worktree')
+    if env is not None:
+        settings['dccOptions'] = expand_variables(settings['dccOptions'], root, project, env)
+        browse = settings.get('browsingPaths', [])
+        if not isinstance(browse, list) or any(not isinstance(value, str) for value in browse):
+            raise ValueError('settings.browsingPaths must be an array of paths')
+        resolved = []
+        for value in browse:
+            value = str(path_from_uri(value)) if value.startswith('file:') else value
+            path = Path(expand_variables(value, root, project, env))
+            if not path.is_absolute():
+                path = project.parent / path
+            resolved.append(path.resolve().as_uri())
+        settings['browsingPaths'] = resolved
     dll = (executable.parent / settings.get('dllname', '')).resolve()
     if not settings.get('dllname') or not dll.is_relative_to(root) or not dll.is_file():
         raise ValueError('Compiler DLL is missing or outside the selected IDE')

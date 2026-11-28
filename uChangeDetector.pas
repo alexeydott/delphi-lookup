@@ -419,12 +419,11 @@ begin
       begin
         if not ShouldExcludeFile(FilePath) then
         begin
-          // For folder hash, we use file name + last modified timestamp (Unix seconds)
-          // DateTimeToUnix gives 1-second precision (vs DateTimeToFileDate's 2-second DOS precision)
-          // This is faster than content hash and sufficient for change detection
-          // The actual content hash is checked later for individual files
+          // Preserve subsecond writes and size changes; second-only timestamps
+          // can hide an edit made immediately after the preceding index pass.
           FileHash := ExtractFileName(FilePath) + ':' +
-            IntToStr(DateTimeToUnix(TFile.GetLastWriteTime(FilePath), {InputIsUTC=}False));
+            FormatDateTime('yyyymmddhhnnsszzz', TFile.GetLastWriteTimeUtc(FilePath)) + ':' +
+            IntToStr(TFile.GetSize(FilePath));
           AFileHashes.Add(FileHash);
         end;
       end;

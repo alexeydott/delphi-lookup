@@ -8,6 +8,7 @@ uses
   System.Generics.Collections,
   System.RegularExpressions,
   DelphiAST,
+  DelphiAST.Context,
   DelphiAST.Classes,
   DelphiAST.Consts,
   DelphiAST.SimpleParserEx,
@@ -86,8 +87,10 @@ type
   private
     FRootFile: string;
     FSources: TObjectDictionary<string, TStringList>;
+    FContext: TPasParserContext;
   public
-    constructor Create(const ARootFile: string; ASources: TObjectDictionary<string, TStringList>);
+    constructor Create(const ARootFile: string; ASources: TObjectDictionary<string, TStringList>;
+      AContext: TPasParserContext = nil);
     function GetIncludeFileContent(const ParentFileName, IncludeName: string;
       out Content: string; out FileName: string): Boolean;
   end;
@@ -103,6 +106,7 @@ type
     FLastParseMode: string;
     FLastFullParseError: string;
     FFragmentMode: Boolean;
+    FContext: TPasParserContext;
     FCurrentSection: TCurrentSection;
     FMethodDeclarations: TDictionary<string, TCodeChunk>; // To store declarations for linking
     procedure ProcessNode(Node: TSyntaxNode; const FileName, SourceCode: string;
@@ -134,7 +138,7 @@ type
     function TrySourceFragments(const AContent, AFilePath: string; out AChunks: TCodeChunkList): Boolean;
 
   public
-    constructor Create;
+    constructor Create(AContext: TPasParserContext = nil);
     destructor Destroy; override;
     property LastParseError: string read FLastParseError;
     property LastParseMode: string read FLastParseMode;
@@ -204,59 +208,66 @@ end;
 
 { TIncludeHandler }
 
-constructor TIncludeHandler.Create(const ARootFile: string; ASources: TObjectDictionary<string, TStringList>);
+constructor TIncludeHandler.Create(const ARootFile: string; ASources: TObjectDictionary<string, TStringList>;
+  AContext: TPasParserContext);
 begin
   inherited Create;
   FRootFile := ARootFile;
+  FContext := AContext;
   FSources := ASources;
 end;
 
 function TIncludeHandler.GetIncludeFileContent(const ParentFileName, IncludeName: string;
   out Content: string; out FileName: string): Boolean;
+var Directories: TStringList;
 begin
-  Result := False;
-  Content := '';
-  FileName := '';
-  var Parent := ParentFileName;
-  if Parent = '' then Parent := FRootFile;
-  var Directory := ExtractFilePath(Parent);
-  for var Level := 0 to 5 do
-  begin
-    var Candidate := ExpandFileName(TPath.Combine(Directory, IncludeName));
-    if not TFile.Exists(Candidate) and (TPath.GetExtension(Candidate) = '') then
+  Result := False; Content := ''; FileName := '';
+  Directories := TStringList.Create;
+  try
+    var Parent := ParentFileName;
+    if Parent = '' then Parent := FRootFile;
+    var Directory := ExtractFilePath(Parent);
+    Directories.Add(Directory);
+    if Assigned(FContext) then
     begin
-      if TFile.Exists(Candidate + '.inc') then Candidate := Candidate + '.inc'
-      else if TFile.Exists(Candidate + '.pas') then Candidate := Candidate + '.pas';
-    end;
-    if TFile.Exists(Candidate) then
+      for var Path in FContext.IncludePaths do Directories.Add(Path);
+      for var Path in FContext.SearchPaths do Directories.Add(Path);
+    end
+    else
+      for var Level := 0 to 4 do
+      begin
+        var Up := ExtractFilePath(ExcludeTrailingPathDelimiter(Directory));
+        if SameText(Up, Directory) then Break;
+        Directories.Add(Up); Directory := Up;
+      end;
+    for Directory in Directories do
     begin
+      var Name := IncludeName.Replace('*', TPath.GetFileNameWithoutExtension(Parent));
+      var Candidate := ExpandFileName(TPath.Combine(Directory, Name));
+      if not Assigned(FContext) and not TFile.Exists(Candidate) and (TPath.GetExtension(Candidate) = '') then
+      begin
+        if TFile.Exists(Candidate + '.inc') then Candidate := Candidate + '.inc'
+        else if TFile.Exists(Candidate + '.pas') then Candidate := Candidate + '.pas';
+      end;
+      if not TFile.Exists(Candidate) then Continue;
       var Lines: TStringList;
       if not FSources.TryGetValue(Candidate, Lines) then
       begin
         Lines := TStringList.Create;
-        try
-          Lines.LoadFromFile(Candidate);
-          FSources.Add(Candidate, Lines);
-        except
-          Lines.Free;
-          raise;
-        end;
+        try Lines.LoadFromFile(Candidate); FSources.Add(Candidate, Lines);
+        except Lines.Free; raise; end;
       end;
-      Content := Lines.Text;
-      FileName := Candidate;
-      Exit(True);
+      Content := Lines.Text; FileName := Candidate; Exit(True);
     end;
-    var Up := ExtractFilePath(ExcludeTrailingPathDelimiter(Directory));
-    if SameText(Up, Directory) then Break;
-    Directory := Up;
-  end;
+  finally Directories.Free; end;
 end;
 
 { TASTProcessor }
 
-constructor TASTProcessor.Create;
+constructor TASTProcessor.Create(AContext: TPasParserContext);
 begin
   inherited Create;
+  FContext := AContext;
   FMethodDeclarations := TDictionary<string, TCodeChunk>.Create;
   FSourceLines := TStringList.Create;
   FIncludedSources := TObjectDictionary<string, TStringList>.Create([doOwnsValues]);
@@ -738,10 +749,11 @@ begin
   try
     StringStream := TStringStream.Create(AContent, TEncoding.UTF8);
     try
-      IncludeHandler := TIncludeHandler.Create(AFilePath, FIncludedSources);
+      IncludeHandler := TIncludeHandler.Create(AFilePath, FIncludedSources, FContext);
       Builder.IncludeHandler := IncludeHandler;
-      Builder.InitDefinesDefinedByCompiler;
-      if AWin32 then
+      if Assigned(FContext) then FContext.ApplyTo(Builder)
+      else Builder.InitDefinesDefinedByCompiler;
+      if AWin32 and not Assigned(FContext) then
       begin
         Builder.RemoveDefine('WIN64');
         Builder.RemoveDefine('CPUX64');
@@ -933,6 +945,7 @@ var
   Candidate, Best: TCodeChunkList;
   Phase, Attempt: Integer;
 begin
+  Result := nil;
   FLastParseError := '';
   FLastFullParseError := '';
   FLastParseMode := 'failed';
@@ -947,10 +960,12 @@ begin
   FirstError := '';
   for Phase := 0 to 1 do
   begin
+    if Assigned(FContext) and (Phase > 0) then Break;
     if Phase = 0 then Content := AParsedFile.Content
     else Content := MaskSourceComments(AParsedFile.Content);
     for Attempt := 0 to 5 do
     begin
+      if Assigned(FContext) and (Attempt > 1) then Break;
       if TryParseContent(Content, AParsedFile.FilePath, Candidate,
         Odd(Attempt), (Attempt < 2) or (Attempt >= 4), AParsedFile.Content, Attempt >= 4) then
       begin
@@ -984,11 +999,12 @@ begin
     Exit(Best);
   end;
   Best.Free;
-  if TrySourceFragments(AParsedFile.Content, AParsedFile.FilePath, Result) then
+  if not Assigned(FContext) and TrySourceFragments(AParsedFile.Content, AParsedFile.FilePath, Result) then
   begin
     FLastParseError := FirstError;
     Exit;
   end;
+  if Result = nil then Result := TCodeChunkList.Create;
   FLastParseMode := 'failed';
   if FirstError <> '' then FLastParseError := FirstError;
   WriteLn(Format(#13'  [WARN] Failed to parse %s: %s',

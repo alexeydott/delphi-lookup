@@ -33,6 +33,9 @@ Includes a **hybrid LSP server** for Delphi code navigation and identifier searc
 - A standard stdio MCP adapter built with the official Python SDK and a versioned
   API contract. Agents can connect to a project, search identifiers, navigate,
   synchronize unsaved documents, inspect status and refresh the project index.
+- One immutable IDE/project context throughout background indexing, including
+  compiler-derived defines, target platform and ordered include/search/browsing
+  paths. Context and include changes invalidate derived index data.
 - Separate project/worktree indexes with background updates, a read-only shared
   library database, writer locking and atomic publication of completed snapshots.
 - Configurable DelphiLSP recovery after process exits, transport failures,
@@ -65,6 +68,9 @@ Includes a **hybrid LSP server** for Delphi code navigation and identifier searc
 
 #### Fixed
 
+- Rapid source edits are detected using subsecond timestamps and file sizes
+  before incremental content checks. Context-bound databases reject unbound
+  writers and invalidate derived data after target, define, path or include changes.
 - Cross-unit navigation to unsaved declarations after a native restart. Replayed
   buffers are processed by the compiler model before the replacement is reported
   connected, so clients do not need extra requests to the declaration module.
@@ -185,7 +191,8 @@ lock prevents concurrent index updates; successful snapshots pass SQLite and
 FTS5 integrity checks before publication. Build/backup directories are excluded.
 
 Use `delphi_reindex` (MCP) or `delphi/reindex` (LSP) after external edits, generated
-files or a branch switch. Set `force: true` after include-file or define changes.
+files, include changes or a branch switch. Regenerate IDE settings and reconnect
+after changing project defines, target platform or search paths.
 Clients that do not send watched-file notifications need this explicit refresh.
 `--no-index-project` disables automatic project indexing; `--state-home` relocates
 project index state outside the checkout. `delphi_status` reports readiness/errors.
@@ -228,12 +235,20 @@ Other MCP clients can launch `.venv-mcp\Scripts\python.exe` with
 | `delphi_navigation` | Definition, declaration, implementation, type definition, hover, references, document symbols, completion or signature help; return backend/provenance |
 | `delphi_open_document` | Synchronize disk source or an explicit unsaved buffer without writing a source file |
 | `delphi_status` | Inspect the selected IDE, native capabilities and background index progress |
-| `delphi_reindex` | Refresh only isolated project indexes; use `force` after include/define changes |
+| `delphi_reindex` | Refresh isolated project indexes and include dependencies; optional `force` rebuild |
 
 Recommended agent sequence: call `delphi_connect` with the correct IDE/project
 settings, check `delphi_status`, search with `delphi_search`, synchronize any
 unsaved text, and request navigation at the **original reference location**.
 MCP and LSP positions are zero-based UTF-16 offsets, not byte offsets.
+
+Project indexing, including `index_only`, requires the selected IDE/project
+settings (explicitly or as the sole `.delphilsp.json` in the workspace). Every
+parser receives one immutable target context. Include changes invalidate the
+index on refresh; configuration changes require regenerated settings and a
+reconnection so indexing and native navigation switch together. See
+[selected IDE/project context](docs/INDEX-CONTEXT.md) for status fields,
+invalidation behavior and standalone `--index-context` export.
 
 ### Claude Code LSP plugin and other LSP clients
 
@@ -254,7 +269,7 @@ See [Claude Code setup](claude-code/SETUP.md). The MCP path is useful when a
 client's LSP tool does not expose the workspace search query or custom methods.
 Avoid enabling duplicate integrations unnecessarily in a large project: each
 session starts its own native compiler model, although project index writers
-coordinate through a shared per-workspace lock.
+coordinate through a shared lock for each workspace/context database.
 
 Any LSP stdio client can launch the executable with `--hybrid`. Standard methods
 include definition, hover, document symbols, references and workspace symbols;
@@ -270,10 +285,11 @@ and `delphi.lookup.reindex`.
 - The index stores declarations and source fragments, not the compiler's type and
   scope model. Same-name matches can include unrelated symbols; overload, generic,
   inheritance and conditional-compilation resolution needs native DelphiLSP.
-  The parser index uses its own Win64 default defines and recovery passes, not
-  the complete compiler configuration from the selected IDE; a missing indexed
-  name does not prove that the project cannot declare it. Native navigation is
-  still attempted when candidate search returns nothing.
+  Project indexing uses the selected IDE/project conditional context. Syntax
+  recovery remains within that context; it does not enable inactive branches or
+  substitute another platform. Compiler-switch conditions (`$IFOPT`) and semantic
+  declaration visibility still have parser limitations. Native navigation is
+  attempted when candidate search returns nothing.
 - Saved project files are indexed asynchronously. Until a refresh completes,
   locations and signatures can be stale. Unsaved source is synchronized to native
   DelphiLSP, but new unsaved declarations are not added to the persisted index.

@@ -12,6 +12,7 @@ import sys
 
 from indexed import Indexes, identifier, occurrences, path_from_uri, source_text, span, symbol
 from project_index import ProjectIndex
+from index_context import IndexContext
 from toolchain import child_environment, native_configuration
 from transport import NativePeer, RpcError, encode, read_frame
 from native_session import NativeSession
@@ -71,8 +72,18 @@ class Server:
         if any(not root.is_dir() for root in roots):
             raise RpcError(-32602, 'Workspace directory does not exist')
         env = await asyncio.to_thread(child_environment, self.args.delphi_root)
+        selected_configuration = None
         if self.args.index_project:
-            self.projects = [ProjectIndex(root, self.args.lookup_home, self.args.state_home, env) for root in roots]
+            if len(roots) != 1:
+                raise RpcError(-32602, 'Project indexing requires one selected project per session')
+            try:
+                selected_configuration = native_configuration(self.args.delphi_root, self.args.native_lsp,
+                                                              self.args.settings, roots[0], env)
+                context = await asyncio.to_thread(IndexContext.resolve, self.args.delphi_root,
+                                                  selected_configuration[1], roots[0], env, self.args.settings)
+            except Exception as error:
+                raise RpcError(-32602, 'Cannot resolve the selected indexing context: ' + str(error)) from error
+            self.projects = [ProjectIndex(roots[0], self.args.lookup_home, self.args.state_home, env, context)]
             self.indexes.projects = [project.database for project in self.projects]
             for project in self.projects:
                 project.schedule()
@@ -81,8 +92,8 @@ class Server:
             try:
                 if len(roots) != 1:
                     raise ValueError('Native DelphiLSP requires one project per session; run separate sessions for different IDE projects')
-                executable, config = native_configuration(self.args.delphi_root, self.args.native_lsp,
-                                                           self.args.settings, roots[0])
+                executable, config = selected_configuration or native_configuration(
+                    self.args.delphi_root, self.args.native_lsp, self.args.settings, roots[0], env)
                 self.native_details = {'project': config['settings']['project'], 'compilerDll': str((executable.parent / config['settings']['dllname']).resolve()), 'rsvars': str(Path(self.args.delphi_root) / 'bin/rsvars.bat'), 'browsingPathCount': len(config['settings']['browsingPaths'])}
                 self.native_browse = [path_from_uri(p).resolve() for p in config['settings']['browsingPaths'] if p.startswith('file:')]
                 self.native_project_files = {path_from_uri(p).resolve() for p in config['settings'].get('projectFiles', []) if isinstance(p, str) and p.startswith('file:')}
@@ -274,6 +285,12 @@ class Server:
             return await self.initialize(params)
         if not self.initialized:
             raise RpcError(-32002, 'Server not initialized')
+        if self.projects:
+            self.indexes.projects = [project.database for project in self.projects
+                                     if project.status.get('contextValid', True)]
+        if any(project.status.get('requiresReconnect') for project in self.projects):
+            if method in NATIVE_METHODS or method == 'delphi/navigation':
+                raise RpcError(-32602, 'Project configuration changed; regenerate IDE settings and reconnect')
         if self.shutdown:
             raise RpcError(-32600, 'Server has shut down')
         if method == 'shutdown':
@@ -309,6 +326,8 @@ class Server:
             return None
         if method == 'workspace/didChangeConfiguration':
             # Native compiler settings are bound to the validated IDE config.
+            for project in self.projects:
+                project.schedule()
             return None
         if method == 'workspace/executeCommand':
             commands = {'delphi.lookup.search': 'delphi/searchIdentifiers',

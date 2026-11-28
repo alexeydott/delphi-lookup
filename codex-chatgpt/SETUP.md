@@ -112,7 +112,10 @@ explicitly indexed session without native semantic navigation.
 5. `delphi_navigation`: ask about the **original use site**, using zero-based UTF-16
    coordinates. Check `backend` and `approximate` in the response.
 6. `delphi_reindex`: refresh isolated project snapshots after external edits or a
-   branch switch; set `force` after include/define changes.
+   branch switch. Include dependencies are tracked on refresh. After changing
+   project defines, platform or paths, regenerate the IDE settings and reconnect;
+   check `contextValid` and `requiresReconnect`. The same context is required in
+   `index_only` mode. See [index context](../docs/INDEX-CONTEXT.md).
 
 Tool names and result fields are documented in [MCP-CONTRACT.md](MCP-CONTRACT.md).
 Additive fields are allowed within API version 2.x; existing tool names and field

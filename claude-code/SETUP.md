@@ -56,8 +56,10 @@ Use `delphi_search` with `scope` set to `project`, `index` or `all`, then
 `delphi_navigation` at the original use site. Check its `backend` and
 `approximate` fields. Coordinates are zero-based UTF-16. `delphi_open_document`
 synchronizes an unsaved buffer without writing the source file. After external
-changes or a branch switch, call `delphi_reindex`; use `force` for include/define
-changes. Indexing is asynchronous, so inspect `delphi_status` before treating an
+changes or a branch switch, call `delphi_reindex`; context-bound jobs track include
+changes. Regenerate settings and reconnect after changing project defines,
+platform or paths; this also applies to `index_only`. See
+[index context](../docs/INDEX-CONTEXT.md). Indexing is asynchronous, so inspect `delphi_status` before treating an
 empty project search as authoritative.
 
 ## Claude Code: LSP plugin

@@ -1,0 +1,199 @@
+"""Real compiler/indexer checks with isolated, anonymous project configurations."""
+from contextlib import closing
+import copy
+import json
+import os
+from pathlib import Path
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import unittest
+
+REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO / 'LSP'))
+from index_context import IndexContext, tokens
+from toolchain import child_environment, native_configuration
+
+RAD = Path(os.environ.get('DELPHI_LOOKUP_TEST_IDE', r'D:\Embarcadero RAD Studio\23.0'))
+
+
+class ContextTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.env = child_environment(RAD)
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix='lookup-target-')
+        self.addCleanup(self.temp.cleanup)
+        self.base = Path(self.temp.name)
+        self.root = self.base / 'Project with spaces'
+        self.root.mkdir()
+        self.includes = self.base / 'Selected includes'
+        self.includes.mkdir()
+        self.search = self.base / 'Selected sources'
+        self.search.mkdir()
+        self.project = self.root / 'Example.dpr'
+        self.project.write_text('program Example; begin end.', encoding='utf-8')
+        self.db = self.base / 'symbols.db'
+        (self.includes / 'flags.inc').write_text('{$I nested.inc}\n{$DEFINE FROM_SELECTED_INCLUDE}', encoding='utf-8')
+        (self.search / 'nested.inc').write_text('{$DEFINE NESTED_SELECTED}', encoding='utf-8')
+        self.config = {'settings': {'project': self.project.as_uri(), 'dllname': 'dcc32290.dll',
+            'dccOptions': '-DPROJECT_FLAG -NSSystem;Winapi -I"' + str(self.includes) +
+                          '" -U"' + str(self.search) + '" -$O-',
+            'browsingPaths': [self.search.as_uri()]}}
+        # Enough independent files for the real incremental parallel parser.
+        self.files = []
+        for i in range(8):
+            path = self.root / ('Target%d.pas' % i)
+            path.write_text('unit Target%d; {$I flags.inc} interface\n'
+                '{$IFDEF PROJECT_FLAG}{$IFDEF FROM_SELECTED_INCLUDE}{$IFDEF NESTED_SELECTED}\n'
+                '{$IFDEF WIN32}type TChosen32_%d=class end;{$ENDIF}\n'
+                '{$IFDEF WIN64}type TChosen64_%d=class end;{$ENDIF}\n'
+                '{$ENDIF}{$ENDIF}{$ENDIF}\n'
+                '{$IFDEF NEVER_ENABLED}type TInactive_%d=class end;{$ENDIF}\n'
+                '{$IF CompilerVersion >= 37}type TVersion37_%d=class end;{$ELSE}type TVersion36_%d=class end;{$IFEND}\n'
+                'implementation const CompilerSelected%d=CompilerVersion; end.' % (i, i, i, i, i, i, i), encoding='utf-8')
+            self.files.append(path)
+
+    def context(self, config=None, root=RAD):
+        env = self.env if root == RAD else child_environment(root)
+        return IndexContext.resolve(root, config or self.config, self.root, env).with_dependencies(self.files)
+
+    def run_index(self, context, *args, success=True):
+        manifest = self.base / 'context.json'
+        manifest.write_text(context.serialized, encoding='utf-8')
+        result = subprocess.run([str(REPO / 'delphi-indexer.exe'), str(self.root),
+            '--no-config', '--database', str(self.db), '--index-context', str(manifest), *args],
+            capture_output=True, timeout=60)
+        self.assertEqual(result.returncode == 0, success,
+                         (result.stdout + result.stderr).decode('utf-8', errors='replace'))
+        return result
+
+    def names(self):
+        with closing(sqlite3.connect(self.db)) as conn:
+            return {row[0] for row in conn.execute('SELECT name FROM symbols')}
+
+    def test_target_change_replaces_all_conditional_symbols(self):
+        win32 = self.context()
+        self.assertIn('DCC', win32.data['defines'])
+        self.assertIn('CPU32BITS', win32.data['defines'])
+        self.run_index(win32)
+        self.assertTrue({'TChosen32_' + str(i) for i in range(8)} <= self.names())
+        self.assertFalse(any(name.startswith(('TChosen64_', 'TInactive_')) for name in self.names()))
+        config = copy.deepcopy(self.config); config['settings']['dllname'] = 'dcc64290.dll'
+        win64 = self.context(config)
+        self.assertIn('CPU64BITS', win64.data['defines'])
+        self.assertNotIn('CPU32BITS', win64.data['defines'])
+        self.assertNotEqual(win32.fingerprint, win64.fingerprint)
+        self.run_index(win64)  # No --force and unchanged Pascal files.
+        self.assertTrue({'TChosen64_' + str(i) for i in range(8)} <= self.names())
+        self.assertFalse(any(name.startswith(('TChosen32_', 'TInactive_')) for name in self.names()))
+        with closing(sqlite3.connect(self.db)) as conn:
+            self.assertEqual(conn.execute("SELECT value FROM metadata WHERE key='index_context_fingerprint'").fetchone()[0], win64.fingerprint)
+        self.run_index(win64)
+
+    def test_parallel_incremental_and_legacy_use_same_context(self):
+        context = self.context()
+        self.run_index(context, '--legacy')
+        for i, file in enumerate(self.files):
+            file.write_text(file.read_text().replace('CompilerSelected', 'ChangedSelected'), encoding='utf-8')
+        result = self.run_index(context)
+        names = self.names()
+        self.assertTrue({'ChangedSelected' + str(i) for i in range(8)} <= names,
+                        str(names) + '\n' + result.stdout.decode(errors='replace'))
+        self.assertFalse(any(name.startswith('CompilerSelected') for name in names))
+        self.assertFalse(any(name.startswith(('TChosen64_', 'TInactive_')) for name in names))
+
+    def test_include_change_invalidates_unchanged_pascal(self):
+        context = self.context(); self.run_index(context)
+        (self.search / 'nested.inc').write_text('// no target define now', encoding='utf-8')
+        self.run_index(context, success=False)
+        changed = self.context()
+        self.assertNotEqual(context.fingerprint, changed.fingerprint)
+        self.run_index(changed)
+        self.assertFalse(any(name.startswith('TChosen32_') for name in self.names()))
+
+    def test_broken_active_branch_does_not_enable_inactive_branch(self):
+        self.files[0].write_text('unit Broken; interface\n{$IFDEF NEVER_ENABLED}\n'
+            'type TInactiveRecovered=class end;\n{$ENDIF}\nimplementation procedure Bad(', encoding='utf-8')
+        self.run_index(self.context())
+        self.assertNotIn('TInactiveRecovered', self.names())
+
+    def test_different_defines_and_paths_change_identity(self):
+        first = self.context()
+        config = copy.deepcopy(self.config)
+        config['settings']['dccOptions'] = config['settings']['dccOptions'].replace('PROJECT_FLAG', 'OTHER_FLAG')
+        second = self.context(config)
+        self.assertNotEqual(first.fingerprint, second.fingerprint)
+        self.run_index(first); self.run_index(second)
+        self.assertFalse(any(name.startswith('TChosen') for name in self.names()))
+
+    def test_wrong_platform_and_unresolved_paths_are_rejected(self):
+        config = copy.deepcopy(self.config)
+        config['settings']['dccOptions'] += ' -DWIN64'
+        with self.assertRaisesRegex(ValueError, 'contradict'):
+            self.context(config)
+        config['settings']['dccOptions'] = '-I$(MISSING_CONTEXT_PATH)'
+        with self.assertRaisesRegex(ValueError, 'Unresolved'):
+            self.context(config)
+
+    def test_immutable_snapshot_and_configuration_changes(self):
+        file = self.root / 'Example.delphilsp.json'
+        file.write_text(json.dumps(self.config), encoding='utf-8')
+        first = self.context()
+        value = first.data; value['defines'].clear()
+        self.assertIn('PROJECT_FLAG', first.data['defines'])
+        file.write_text('{}', encoding='utf-8')
+        with self.assertRaisesRegex(ValueError, 'reconnect'):
+            first.with_dependencies(self.files)
+
+    def test_bound_database_rejects_legacy_writer(self):
+        self.run_index(self.context())
+        result = subprocess.run([str(REPO / 'delphi-indexer.exe'), str(self.root), '--no-config',
+            '--database', str(self.db)], capture_output=True, timeout=30)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(b'requires --index-context', result.stdout)
+
+    def test_second_ide_has_independent_compiler_version(self):
+        other = Path(os.environ.get('DELPHI_LOOKUP_TEST_SECOND_IDE', r'D:\Embarcadero RAD Studio\37.0'))
+        if not (other / 'bin/dcc32.exe').is_file():
+            self.skipTest('Second compiler is not installed')
+        config = copy.deepcopy(self.config)
+        config['settings']['dllname'] = next((other / 'bin').glob('dcc32*.dll')).name
+        first, second = self.context(), self.context(config, root=other)
+        self.assertNotEqual(first.data['compilerVersion'], second.data['compilerVersion'])
+        self.assertNotEqual(first.fingerprint, second.fingerprint)
+        self.run_index(second)
+        self.assertTrue({'TChosen32_' + str(i) for i in range(8)} <= self.names())
+        self.assertTrue({'TVersion37_' + str(i) for i in range(8)} <= self.names())
+        self.assertFalse(any(name.startswith('TVersion36_') for name in self.names()))
+
+    def test_dcc_quoted_lists(self):
+        self.assertEqual(tokens('-I"first path";"second path" -DDEBUG;CUSTOM'),
+                         ['-Ifirst path;second path', '-DDEBUG;CUSTOM'])
+
+    def test_standalone_export_uses_validated_ide_settings(self):
+        settings = self.root / 'Example.delphilsp.json'
+        settings.write_text(json.dumps(self.config), encoding='utf-8')
+        target = self.base / 'export.json'
+        result = subprocess.run([sys.executable, str(REPO / 'Tools/write-index-context.py'),
+            '--workspace', str(self.root), '--delphi-root', str(RAD),
+            '--settings', str(settings), '--output', str(target)], capture_output=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))
+        context = IndexContext(target.read_text())
+        self.run_index(context)
+        self.assertTrue({'TChosen32_' + str(i) for i in range(8)} <= self.names())
+
+    def test_expanded_foreign_ide_paths_are_rejected(self):
+        config = copy.deepcopy(self.config)
+        config['settings']['dccOptions'] += ' -U"' + str(RAD.parent / '37.0/lib/win32/release') + '"'
+        with self.assertRaisesRegex(ValueError, 'another RAD Studio'):
+            self.context(config)
+        config['settings']['dccOptions'] = '-U"$(BDS)\\lib\\win64\\release"'
+        with self.assertRaisesRegex(ValueError, 'contradicts'):
+            self.context(config)
+
+
+if __name__ == '__main__':
+    unittest.main()

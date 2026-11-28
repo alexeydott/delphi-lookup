@@ -42,9 +42,10 @@ def source_files(root):
 
 
 class ProjectIndex:
-    def __init__(self, root, home, state_home, env):
+    def __init__(self, root, home, state_home, env, context):
         self.root = Path(root).resolve()
-        digest = hashlib.sha256(str(self.root).casefold().encode()).hexdigest()[:20]
+        self.context = context
+        digest = hashlib.sha256((str(self.root).casefold() + ':' + context.fingerprint).encode()).hexdigest()[:20]
         self.state = Path(state_home).resolve() / ('lsp-' + digest)
         if self.state.resolve().is_relative_to(self.root):
             raise ValueError('Project index state must be outside the checkout')
@@ -54,7 +55,9 @@ class ProjectIndex:
         self.home, self.env = Path(home).resolve(), env
         self.event = asyncio.Event()
         self.force = False
-        self.status = {'root': str(self.root), 'database': str(self.database), 'state': 'queued'}
+        self.status = {'root': str(self.root), 'database': str(self.database), 'state': 'queued',
+                       'contextFingerprint': context.fingerprint, 'target': context.data,
+                       'contextValid': True, 'requiresReconnect': False}
         self.process = None
         self.task = None
 
@@ -101,6 +104,13 @@ class ProjectIndex:
         self.status.update(state='indexing', error=None)
         force, self.force = self.force, False
         files = await asyncio.to_thread(source_files, self.root)
+        try:
+            context = await asyncio.to_thread(self.context.with_dependencies, files)
+        except ValueError:
+            self.status.update(contextValid=False, requiresReconnect=True)
+            raise
+        context_file = self.state / 'index-context.json'
+        context_file.write_text(context.serialized, encoding='utf-8')
         manifest = self.state / 'files.txt'
         manifest.write_text('\n'.join(files), encoding='utf-8')
         working = self.state / ('working-' + uuid.uuid4().hex + '.db')
@@ -109,7 +119,7 @@ class ProjectIndex:
         env = self.env.copy()
         env['DELPHI_LOOKUP_FILE_LIST'] = str(manifest)
         command = [str(self.home / 'delphi-indexer.exe'), str(self.root), '--database', str(working),
-                   '--category', 'user', '--no-config']
+                   '--category', 'user', '--no-config', '--index-context', str(context_file)]
         if force:
             command.append('--force')
         with (self.state / 'indexer.log').open('wb') as log:
@@ -120,8 +130,17 @@ class ProjectIndex:
         self.process = None
         if code:
             raise RuntimeError(f'Indexer exited {code}; see {self.state / "indexer.log"}')
-        count = await background_io(self.publish_snapshot, working)
-        self.status.update(state='ready', files=len(files), symbols=count)
+        try:
+            checked = await asyncio.to_thread(self.context.with_dependencies, files)
+        except ValueError:
+            self.status.update(contextValid=False, requiresReconnect=True)
+            raise
+        if checked.fingerprint != context.fingerprint:
+            self.event.set()
+            raise RuntimeError('Include dependencies changed while indexing; retry scheduled')
+        count = await background_io(self.publish_snapshot, working, context.fingerprint)
+        self.status.update(state='ready', files=len(files), symbols=count,
+                           contextFingerprint=context.fingerprint)
 
     def clone_snapshot(self, working):
         if self.database.exists():
@@ -129,8 +148,11 @@ class ProjectIndex:
                 with closing(sqlite3.connect(working)) as target:
                     source.backup(target)
 
-    def publish_snapshot(self, working):
+    def publish_snapshot(self, working, fingerprint):
         with closing(sqlite3.connect(working)) as conn:
+            row = conn.execute("SELECT value FROM metadata WHERE key='index_context_fingerprint'").fetchone()
+            if not row or row[0] != fingerprint:
+                raise RuntimeError('Indexer did not preserve the selected IDE/project context')
             if conn.execute('PRAGMA quick_check').fetchone()[0] != 'ok':
                 raise RuntimeError('Project database integrity check failed')
             conn.execute("INSERT INTO symbols_fts(symbols_fts) VALUES ('rebuild')")

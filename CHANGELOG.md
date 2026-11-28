@@ -6,6 +6,9 @@ All notable changes to delphi-lookup will be documented in this file.
 
 ### Added
 
+- One immutable IDE/project context throughout background indexing, including
+  compiler-derived defines, target platform and ordered include/search/browsing
+  paths. Context and include changes invalidate derived index data.
 - Hybrid LSP navigation combining project and shared-library index candidates
   with the selected IDE's native DelphiLSP. Compiler navigation runs at the
   original use site, and results identify their backend and approximation status.
@@ -44,6 +47,9 @@ All notable changes to delphi-lookup will be documented in this file.
 
 ### Fixed
 
+- Rapid source edits are detected using subsecond timestamps and file sizes
+  before incremental content checks. Context-bound databases reject unbound
+  writers and invalidate derived data after target, define, path or include changes.
 - Cross-unit navigation to unsaved declarations after a native restart. Replayed
   buffers are processed by the compiler model before the replacement is reported
   connected, so clients do not need extra requests to the declaration module.

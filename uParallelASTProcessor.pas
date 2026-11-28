@@ -62,6 +62,7 @@ uses
   System.Threading,
   System.SyncObjs,
   System.Diagnostics,
+  DelphiAST.Context,
   uASTProcessor,
   uFolderScanner;
 
@@ -84,6 +85,7 @@ type
   /// </summary>
   TParallelASTProcessor = class
   private
+    FContext: TPasParserContext;
     FMinFilesForParallel: Integer;
     FMaxWorkers: Integer;
     FShowProgress: Boolean;
@@ -113,7 +115,7 @@ type
     function ProcessFilesParallel(AFiles: TStringList): TCodeChunkList;
 
   public
-    constructor Create;
+    constructor Create(AContext: TPasParserContext = nil);
     destructor Destroy; override;
 
     /// <summary>
@@ -153,10 +155,11 @@ uses
 
 { TParallelASTProcessor }
 
-constructor TParallelASTProcessor.Create;
+constructor TParallelASTProcessor.Create(AContext: TPasParserContext);
 begin
   inherited Create;
 
+  FContext := AContext;
   // Configuration defaults
   FMinFilesForParallel := 4;
   FMaxWorkers := TThread.ProcessorCount;
@@ -270,7 +273,7 @@ var
 begin
   Result := TCodeChunkList.Create;
 
-  Processor := TASTProcessor.Create;
+  Processor := TASTProcessor.Create(FContext);
   try
     for I := 0 to AFiles.Count - 1 do
     begin
@@ -351,7 +354,7 @@ begin
   // Initialize worker processors and their locks
   for I := 0 to WorkerCount - 1 do
   begin
-    WorkerProcessors[I] := TASTProcessor.Create;
+    WorkerProcessors[I] := TASTProcessor.Create(FContext);
     ProcessorLocks[I] := TCriticalSection.Create;
     WorkerFileCounts[I] := 0;
     WorkerChunkCounts[I] := 0;
