@@ -1,0 +1,92 @@
+program ASTCoverage;
+
+{$APPTYPE CONSOLE}
+
+uses
+  System.SysUtils, System.Classes, System.JSON, System.IOUtils,
+  uASTProcessor in '..\uASTProcessor.pas',
+  uFolderScanner in '..\uFolderScanner.pas',
+  uIndexFileFilter in '..\uIndexFileFilter.pas';
+
+var
+  Files, Lines, InterfaceLines: TStringList;
+  Processor: TASTProcessor;
+  Parsed: TParsedFile;
+  Chunks: TCodeChunkList;
+  Report, Names: TJSONArray;
+  Entry, Symbol: TJSONObject;
+  Path, Content, Mode: string;
+  I, J, K: Integer;
+begin
+  Report := TJSONArray.Create;
+  Files := TStringList.Create;
+  Lines := TStringList.Create;
+  InterfaceLines := TStringList.Create;
+  Processor := TASTProcessor.Create;
+  try
+    Files.LoadFromFile(ParamStr(1), TEncoding.UTF8);
+    for Path in Files do
+    begin
+      Lines.LoadFromFile(Path);
+      InterfaceLines.Assign(Lines);
+      for I := 0 to InterfaceLines.Count - 1 do
+        if SameText(Trim(InterfaceLines[I]), 'implementation') then
+        begin
+          while InterfaceLines.Count > I + 1 do
+            InterfaceLines.Delete(I + 1);
+          InterfaceLines.Add('end.');
+          Break;
+        end;
+      Entry := TJSONObject.Create;
+      Entry.AddPair('file', Path);
+      Report.AddElement(Entry);
+      for J := 0 to 1 do
+      begin
+        if J = 0 then
+        begin
+          Mode := 'interface';
+          Content := InterfaceLines.Text;
+        end
+        else
+        begin
+          Mode := 'full';
+          Content := Lines.Text;
+        end;
+        Parsed := TParsedFile.Create(Path, Content);
+        try
+          Chunks := Processor.ProcessSingleFile(Parsed);
+          try
+            Entry.AddPair(Mode + '_count', TJSONNumber.Create(Chunks.Count));
+            Entry.AddPair(Mode + '_error', Processor.LastParseError);
+            Entry.AddPair(Mode + '_mode', Processor.LastParseMode);
+            Entry.AddPair(Mode + '_original_error', Processor.LastFullParseError);
+            Names := TJSONArray.Create;
+            Entry.AddPair(Mode + '_symbols', Names);
+            for K := 0 to Chunks.Count - 1 do
+            begin
+              Symbol := TJSONObject.Create;
+              Symbol.AddPair('name', Chunks[K].Name);
+              Symbol.AddPair('file', Chunks[K].FileName);
+              Symbol.AddPair('kind', TJSONNumber.Create(Ord(Chunks[K].ChunkType)));
+              Symbol.AddPair('line', TJSONNumber.Create(Chunks[K].StartLine));
+              Symbol.AddPair('content', Chunks[K].Content);
+              Symbol.AddPair('declaration', TJSONBool.Create(Chunks[K].IsDeclaration));
+              Names.AddElement(Symbol);
+            end;
+          finally
+            Chunks.Free;
+          end;
+        finally
+          Parsed.Free;
+        end;
+      end;
+    end;
+    TFile.WriteAllText(ParamStr(2), Report.ToJSON, TEncoding.UTF8);
+  finally
+    Processor.Free;
+    InterfaceLines.Free;
+    Lines.Free;
+    Files.Free;
+    Report.Free;
+  end;
+end.

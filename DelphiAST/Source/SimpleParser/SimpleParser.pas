@@ -729,6 +729,7 @@ begin
   end
   else
     StringStream := TStringStream(SourceStream);
+  FLexer.FileName := UnitName;
   FLexer.Origin := StringStream.GetDataString;
   ParseFile;
   if OwnStream then
@@ -765,6 +766,13 @@ end;
 
 procedure TmwSimplePasPar.Expected(Sym: TptTokenKind);
 begin
+  // In generic type context ">=" closes the type and starts a default value.
+  // Consume only ">"; leave "=" to the caller. Relational expressions are unaffected.
+  if (Sym = ptGreater) and (Lexer.TokenID = ptGreaterEqual) then
+  begin
+    Lexer.RunPos := Lexer.RunPos - 1;
+    Exit;
+  end;
   if Sym <> Lexer.TokenID then
   begin
     if TokenID = ptNull then

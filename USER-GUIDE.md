@@ -105,7 +105,16 @@ delphi-lookup.exe "<query>" [options]
 
 **Filter Options:**
 - `--type <value>` - Content type: `code`, `help`, `markdown`, `comment`
-- `--symbol <value>` - Symbol type: `class`, `interface`, `record`, `function`, `procedure`, `constructor`, `destructor`, `property`, `type`, `const`, `var`
+- `--symbol <value>` - Symbol type: `class`, `interface`, `record`, `function`, `procedure`, `constructor`, `destructor`, `property`, `type`, `const`, `var`, `resourcestring`, `unit`, `reference`
+
+AST indexing resolves local include files and compiler defines, and indexes
+resource strings and implementation declarations. Empty units have a `unit`
+symbol. Standalone assignment fragments have `reference` entries, which are not
+declarations. If an implementation contains syntax errors, valid interface
+declarations are retained. Source fragments can be recovered without modifying
+the original files; their paths, line numbers, and snippets point to real source.
+Use `--force` after changing include files or compiler defines, since incremental
+change detection tracks the `.pas` files themselves.
 - `--category <value>` - Source category: `user`, `stdlib`, `third_party`, `official_help`, `project_docs`
 - `--prefer <value>` - Boost category in results (same values as --category)
 - `--domain <tag>` - Filter by domain tag (from glossary enrichment)

@@ -250,6 +250,7 @@ type
     constructor Create; override;
     destructor Destroy; override;
     function Run(SourceStream: TStream): TSyntaxNode; reintroduce; overload; virtual;
+    function Run(SourceStream: TStream; const SourceFileName: string): TSyntaxNode; reintroduce; overload;
     class function Run(const FileName: string; InterfaceOnly: Boolean = False;
       IncludeHandler: IIncludeHandler = nil;
       OnHandleString: TStringEvent = nil): TSyntaxNode; reintroduce; overload; static;
@@ -2097,7 +2098,7 @@ begin
     try
       Builder.InitDefinesDefinedByCompiler;
       Builder.IncludeHandler := IncludeHandler;
-      Result := Builder.Run(Stream);
+      Result := Builder.Run(Stream, FileName);
     finally
       Builder.Free;
     end;
@@ -2108,13 +2109,18 @@ end;
 
 function TPasSyntaxTreeBuilder.Run(SourceStream: TStream): TSyntaxNode;
 begin
+  Result := Run(SourceStream, '');
+end;
+
+function TPasSyntaxTreeBuilder.Run(SourceStream: TStream; const SourceFileName: string): TSyntaxNode;
+begin
   Result := TSyntaxNode.Create(ntUnit);
   try
     FStack.Clear;
     FStack.Push(Result);
     try
       self.OnMessage := ParserMessage;
-      inherited Run('', SourceStream);
+      inherited Run(SourceFileName, SourceStream);
     finally
       FStack.Pop;
     end;
@@ -2122,7 +2128,7 @@ begin
     on E: EParserException do
       raise ESyntaxTreeException.Create(E.Line, E.Col, Lexer.FileName, E.Message, Result);
     on E: ESyntaxError do
-      raise ESyntaxTreeException.Create(E.PosXY.X, E.PosXY.Y, Lexer.FileName, E.Message, Result);
+      raise ESyntaxTreeException.Create(E.PosXY.Y, E.PosXY.X, Lexer.FileName, E.Message, Result);
     else
       FreeAndNil(Result);
       raise;

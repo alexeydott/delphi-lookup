@@ -28,7 +28,10 @@ type
     ctType,
     ctConst,
     ctVar,
-    ctMethodImplementation
+    ctMethodImplementation,
+    ctUnit,
+    ctResourceString,
+    ctReference
   );
 
   TCodeChunk = class
@@ -80,7 +83,11 @@ type
   end;
 
   TIncludeHandler = class(TInterfacedObject, IIncludeHandler)
+  private
+    FRootFile: string;
+    FSources: TObjectDictionary<string, TStringList>;
   public
+    constructor Create(const ARootFile: string; ASources: TObjectDictionary<string, TStringList>);
     function GetIncludeFileContent(const ParentFileName, IncludeName: string;
       out Content: string; out FileName: string): Boolean;
   end;
@@ -89,6 +96,13 @@ type
 
   TASTProcessor = class
   private
+    FSourceLines: TStringList;
+    FLastParseError: string;
+    FSourceFileName: string;
+    FIncludedSources: TObjectDictionary<string, TStringList>;
+    FLastParseMode: string;
+    FLastFullParseError: string;
+    FFragmentMode: Boolean;
     FCurrentSection: TCurrentSection;
     FMethodDeclarations: TDictionary<string, TCodeChunk>; // To store declarations for linking
     procedure ProcessNode(Node: TSyntaxNode; const FileName, SourceCode: string;
@@ -114,13 +128,17 @@ type
     function GetVisibilityFromNode(Node: TSyntaxNode): string;
     function AssociateComments(Node: TSyntaxNode; Comments: TObjectList<TCommentNode>): string;
 
-    // Preprocess conditionals for files with platform-specific {$IFDEF}
-    function PreprocessConditionals(const AContent: string): string;
-    function TryParseContent(const AContent, AFilePath: string; out AChunks: TCodeChunkList): Boolean;
+    function TryParseContent(const AContent, AFilePath: string; out AChunks: TCodeChunkList;
+      AInterfaceOnly: Boolean = False; AUseDefines: Boolean = True;
+      const AOriginalContent: string = ''; AWin32: Boolean = False): Boolean;
+    function TrySourceFragments(const AContent, AFilePath: string; out AChunks: TCodeChunkList): Boolean;
 
   public
     constructor Create;
     destructor Destroy; override;
+    property LastParseError: string read FLastParseError;
+    property LastParseMode: string read FLastParseMode;
+    property LastFullParseError: string read FLastFullParseError;
 
     // Process a single file, returns chunks for that file
     function ProcessSingleFile(AParsedFile: TParsedFile): TCodeChunkList;
@@ -133,6 +151,7 @@ implementation
 
 uses
   System.StrUtils,
+  System.IOUtils,
   System.Math,
   System.TypInfo,
   System.Diagnostics;
@@ -185,13 +204,52 @@ end;
 
 { TIncludeHandler }
 
+constructor TIncludeHandler.Create(const ARootFile: string; ASources: TObjectDictionary<string, TStringList>);
+begin
+  inherited Create;
+  FRootFile := ARootFile;
+  FSources := ASources;
+end;
+
 function TIncludeHandler.GetIncludeFileContent(const ParentFileName, IncludeName: string;
   out Content: string; out FileName: string): Boolean;
 begin
-  // For interface-only parsing, we typically don't need include files
   Result := False;
   Content := '';
   FileName := '';
+  var Parent := ParentFileName;
+  if Parent = '' then Parent := FRootFile;
+  var Directory := ExtractFilePath(Parent);
+  for var Level := 0 to 5 do
+  begin
+    var Candidate := ExpandFileName(TPath.Combine(Directory, IncludeName));
+    if not TFile.Exists(Candidate) and (TPath.GetExtension(Candidate) = '') then
+    begin
+      if TFile.Exists(Candidate + '.inc') then Candidate := Candidate + '.inc'
+      else if TFile.Exists(Candidate + '.pas') then Candidate := Candidate + '.pas';
+    end;
+    if TFile.Exists(Candidate) then
+    begin
+      var Lines: TStringList;
+      if not FSources.TryGetValue(Candidate, Lines) then
+      begin
+        Lines := TStringList.Create;
+        try
+          Lines.LoadFromFile(Candidate);
+          FSources.Add(Candidate, Lines);
+        except
+          Lines.Free;
+          raise;
+        end;
+      end;
+      Content := Lines.Text;
+      FileName := Candidate;
+      Exit(True);
+    end;
+    var Up := ExtractFilePath(ExcludeTrailingPathDelimiter(Directory));
+    if SameText(Up, Directory) then Break;
+    Directory := Up;
+  end;
 end;
 
 { TASTProcessor }
@@ -200,10 +258,14 @@ constructor TASTProcessor.Create;
 begin
   inherited Create;
   FMethodDeclarations := TDictionary<string, TCodeChunk>.Create;
+  FSourceLines := TStringList.Create;
+  FIncludedSources := TObjectDictionary<string, TStringList>.Create([doOwnsValues]);
 end;
 
 destructor TASTProcessor.Destroy;
 begin
+  FSourceLines.Free;
+  FIncludedSources.Free;
   FMethodDeclarations.Free;
   inherited Destroy;
 end;
@@ -223,6 +285,8 @@ begin
   
   // Look for name child node
   NameNode := Node.FindNode(ntName);
+  if NameNode is TValuedSyntaxNode then
+    Exit(TValuedSyntaxNode(NameNode).Value);
   if Assigned(NameNode) and NameNode.HasAttribute(anName) then
   begin
     Result := NameNode.GetAttribute(anName);
@@ -318,21 +382,17 @@ begin
     end;
   end;
   
-  Lines := TStringList.Create;
-  try
-    Lines.Text := SourceCode;
-    
-    if (StartLine > 0) and (StartLine <= Lines.Count) then
+  Lines := FSourceLines;
+  if (Node.FileName <> '') and not SameText(Node.FileName, FSourceFileName) then
+    FIncludedSources.TryGetValue(Node.FileName, Lines);
+  if not Assigned(Lines) then Exit;
+  if (StartLine > 0) and (StartLine <= Lines.Count) then
+  begin
+    for I := StartLine - 1 to Min(EndLine - 1, Lines.Count - 1) do
     begin
-      for I := StartLine - 1 to Min(EndLine - 1, Lines.Count - 1) do
-      begin
-        if I >= 0 then
-          Result := Result + Lines[I] + sLineBreak;
-      end;
+      if I >= 0 then
+        Result := Result + Lines[I] + sLineBreak;
     end;
-    
-  finally
-    Lines.Free;
   end;
   
   Result := Trim(Result);
@@ -390,6 +450,7 @@ var
 begin
   Chunk := TCodeChunk.Create;
   Chunk.ChunkType := ctClass;
+  Chunk.IsDeclaration := True;
   Chunk.FileName := FileName;
   Chunk.Name := GetNodeName(Node);
   Chunk.FullName := Chunk.Name;
@@ -419,6 +480,7 @@ var
 begin
   Chunk := TCodeChunk.Create;
   Chunk.ChunkType := ctInterface;
+  Chunk.IsDeclaration := True;
   Chunk.FileName := FileName;
   Chunk.Name := GetNodeName(Node);
   Chunk.FullName := Chunk.Name;
@@ -506,6 +568,7 @@ var
 begin
   Chunk := TCodeChunk.Create;
   Chunk.ChunkType := ctType;
+  Chunk.IsDeclaration := True;
   Chunk.FileName := FileName;
   Chunk.Name := GetNodeName(Node);
   Chunk.FullName := Chunk.Name;
@@ -525,36 +588,13 @@ procedure TASTProcessor.ProcessConstNode(Node: TSyntaxNode; const FileName, Sour
   Comments: TObjectList<TCommentNode>; Chunks: TCodeChunkList);
 var
   Chunk: TCodeChunk;
-  NameNode: TSyntaxNode;
-  NameText: string;
-  ColonPos, EqualPos: Integer;
 begin
   Chunk := TCodeChunk.Create;
   Chunk.ChunkType := ctConst;
+  Chunk.IsDeclaration := True;
   Chunk.FileName := FileName;
 
-  // Extract name from ntName child node
-  NameNode := Node.FindNode(ntName);
-  if Assigned(NameNode) then
-  begin
-    NameText := Trim(ExtractNodeContent(NameNode, SourceCode));
-    // Handle both:
-    //   Untyped: "MAX_CONNECTIONS = 100;" → "MAX_CONNECTIONS"
-    //   Typed:   "DEFAULT_PORT: Integer = 8080;" → "DEFAULT_PORT"
-    ColonPos := Pos(':', NameText);
-    EqualPos := Pos('=', NameText);
-
-    if ColonPos > 0 then
-      // Typed constant: extract name before ':'
-      Chunk.Name := Trim(Copy(NameText, 1, ColonPos - 1))
-    else if EqualPos > 0 then
-      // Untyped constant: extract name before '='
-      Chunk.Name := Trim(Copy(NameText, 1, EqualPos - 1))
-    else
-      Chunk.Name := NameText; // Fallback to full text
-  end
-  else
-    Chunk.Name := GetNodeName(Node); // Fallback to GetNodeName
+  Chunk.Name := GetNodeName(Node);
 
   Chunk.FullName := Chunk.Name;
   Chunk.StartLine := Node.Line;
@@ -573,28 +613,13 @@ procedure TASTProcessor.ProcessVarNode(Node: TSyntaxNode; const FileName, Source
   Comments: TObjectList<TCommentNode>; Chunks: TCodeChunkList);
 var
   Chunk: TCodeChunk;
-  NameNode: TSyntaxNode;
-  NameText: string;
-  ColonPos: Integer;
 begin
   Chunk := TCodeChunk.Create;
   Chunk.ChunkType := ctVar;
+  Chunk.IsDeclaration := True;
   Chunk.FileName := FileName;
 
-  // Extract name from ntName child node
-  NameNode := Node.FindNode(ntName);
-  if Assigned(NameNode) then
-  begin
-    NameText := Trim(ExtractNodeContent(NameNode, SourceCode));
-    // Extract name before ':' sign: "GlobalLogger: TObject;" → "GlobalLogger"
-    ColonPos := Pos(':', NameText);
-    if ColonPos > 0 then
-      Chunk.Name := Trim(Copy(NameText, 1, ColonPos - 1))
-    else
-      Chunk.Name := NameText; // Fallback to full text
-  end
-  else
-    Chunk.Name := GetNodeName(Node); // Fallback to GetNodeName
+  Chunk.Name := GetNodeName(Node);
 
   Chunk.FullName := Chunk.Name;
   Chunk.StartLine := Node.Line;
@@ -613,29 +638,26 @@ procedure TASTProcessor.ProcessNode(Node: TSyntaxNode; const FileName, SourceCod
   Comments: TObjectList<TCommentNode>; Chunks: TCodeChunkList);
 var
   I: Integer;
+  Origin: string;
 begin
   if not Assigned(Node) then
     Exit;
 
+  Origin := Node.FileName;
+  if Origin = '' then Origin := FileName;
   // Process specific node types based on the current section
   case Node.Typ of
     ntTypeDecl:
       begin
-        if FCurrentSection = csInterface then // Only process type declarations in interface
-        begin
-          if Node.HasAttribute(anClass) then
-          begin
-            var ClassType := Node.GetAttribute(anClass);
-            if SameText(ClassType, 'class') then
-              ProcessClassNode(Node, FileName, SourceCode, Comments, Chunks)
-            else if SameText(ClassType, 'interface') then
-              ProcessInterfaceNode(Node, FileName, SourceCode, Comments, Chunks)
-            else
-              ProcessTypeNode(Node, FileName, SourceCode, Comments, Chunks);
-          end
-          else
-            ProcessTypeNode(Node, FileName, SourceCode, Comments, Chunks);
-        end;
+        var DeclType := Node.FindNode(ntType);
+        var Kind := '';
+        if Assigned(DeclType) then Kind := DeclType.GetAttribute(anType);
+        if SameText(Kind, 'class') then
+          ProcessClassNode(Node, Origin, SourceCode, Comments, Chunks)
+        else if SameText(Kind, 'interface') or SameText(Kind, 'dispinterface') then
+          ProcessInterfaceNode(Node, Origin, SourceCode, Comments, Chunks)
+        else
+          ProcessTypeNode(Node, Origin, SourceCode, Comments, Chunks);
       end;
     ntMethod:
       begin
@@ -659,357 +681,47 @@ begin
           CurrentChunkType := ctFunction; // Default for methods without explicit kind
 
         // Pass the section info to distinguish declarations from implementations
-        ProcessMethodNode(Node, FileName, SourceCode, Comments, Chunks, CurrentChunkType,
+        ProcessMethodNode(Node, Origin, SourceCode, Comments, Chunks, CurrentChunkType,
           FCurrentSection = csImplementation);
       end;
     ntProperty:
-      if FCurrentSection = csInterface then // Only process properties in interface
-        ProcessMethodNode(Node, FileName, SourceCode, Comments, Chunks, ctProperty);
-    ntConstant:
-      if FCurrentSection = csInterface then // Only process constants in interface
-        ProcessConstNode(Node, FileName, SourceCode, Comments, Chunks);
+      ProcessMethodNode(Node, Origin, SourceCode, Comments, Chunks, ctProperty);
+    ntConstant, ntResourceString:
+      begin
+        ProcessConstNode(Node, Origin, SourceCode, Comments, Chunks);
+        if Node.Typ = ntResourceString then
+          Chunks.Last.ChunkType := ctResourceString;
+      end;
     ntVariable:
-      if FCurrentSection = csInterface then // Only process variables in interface
-        ProcessVarNode(Node, FileName, SourceCode, Comments, Chunks);
+      ProcessVarNode(Node, Origin, SourceCode, Comments, Chunks);
+    ntAssign:
+      if FFragmentMode then
+      begin
+        var LHS := Node.FindNode([ntLHS, ntIdentifier]);
+        if Assigned(LHS) then
+        begin
+          var Reference := TCodeChunk.Create;
+          Reference.ChunkType := ctReference;
+          Reference.Name := GetNodeName(LHS);
+          Reference.FullName := Reference.Name;
+          Reference.FileName := Origin;
+          Reference.StartLine := LHS.Line;
+          Reference.EndLine := Node.Line;
+          Reference.Content := ExtractNodeContent(Node, SourceCode);
+          Reference.IsDeclaration := False;
+          Chunks.Add(Reference);
+        end;
+      end;
   end;
 
   // Recursively process child nodes
   for I := 0 to Length(Node.ChildNodes) - 1 do
-    ProcessNode(Node.ChildNodes[I], FileName, SourceCode, Comments, Chunks);
-end;
-
-function TASTProcessor.PreprocessConditionals(const AContent: string): string;
-(*
-  Robust preprocessor that handles:
-  - Directives at any position in a line (not just at start)
-  - Multiple directives on a single line (e.g. IFDEF X code ENDIF)
-  - Inline directives with code
-  - Nested conditionals
-
-  Strategy: Process character by character, tracking directive boundaries
-  and active/inactive state. Copy active content, skip inactive content.
-*)
-const
-  // Defines that are TRUE for Windows/Delphi environment
-  TRUE_DEFINES: array[0..19] of string = (
-    'MSWINDOWS', 'OSWINDOWS', 'WINDOWS', 'WIN32', 'WIN64',
-    'DELPHI', 'CONDITIONALEXPRESSIONS', 'UNICODE',
-    'CPUX64', 'CPUX86', 'CPU64', 'CPU32', 'CPU386',
-    'GENERICS', 'HASINTEGER64', 'HASINLINE',
-    'PUREPASCAL', 'USERECORDWITHMETHODS', 'HASCODEPAGE', 'ISDELPHI'
-  );
-  // Defines that are FALSE (non-Windows/non-Delphi platforms)
-  FALSE_DEFINES: array[0..19] of string = (
-    'OSPOSIX', 'OSDARWIN', 'OSLINUX', 'OSBSD', 'OSANDROID', 'OSIOS',
-    'FPC', 'FPCSOURCES', 'FPC_DELPHI', 'FPC_HAS_CPSTRING',
-    'LINUX', 'DARWIN', 'BSD', 'ANDROID', 'IOS',
-    'CPUARM', 'CPUAARCH64', 'CPUPOWERPC', 'CPUMIPS',
-    'OSFREEBSD'
-  );
-
-  MAX_NESTING = 100;
-
-type
-  TCondState = record
-    ParentActive: Boolean;  // Was parent scope active when we entered this level?
-    WasKnownDefine: Boolean; // Was this a known define (so ELSE should toggle)?
-    BranchTaken: Boolean;    // Has any branch been taken yet?
-  end;
-
-var
-  ResultBuilder: TStringBuilder;
-  I, Len: Integer;
-  CondStack: array[0..MAX_NESTING-1] of TCondState;
-  NestingLevel: Integer;
-  CurrentActive: Boolean;
-
-  function IsDefineTrue(const ADefine: string): Integer;
-  // Returns: 1 = TRUE, -1 = FALSE, 0 = UNKNOWN
-  var
-    J: Integer;
-    UpperDefine: string;
-  begin
-    UpperDefine := UpperCase(Trim(ADefine));
-    for J := Low(TRUE_DEFINES) to High(TRUE_DEFINES) do
-      if UpperDefine = TRUE_DEFINES[J] then
-        Exit(1);
-    for J := Low(FALSE_DEFINES) to High(FALSE_DEFINES) do
-      if UpperDefine = FALSE_DEFINES[J] then
-        Exit(-1);
-    Result := 0; // Unknown
-  end;
-
-  function ExtractDirective(const AContent: string; AStart: Integer;
-    out ADirectiveType: string; out ADefineName: string; out AEndPos: Integer): Boolean;
-  // Extract directive starting at AStart (which points to '{')
-  // Returns directive type (IFDEF, IFNDEF, ELSE, ENDIF, IF, IFEND, OTHER)
-  // and define name if applicable
-  var
-    J, BraceEnd: Integer;
-    DirectiveText, UpperText: string;
-    SpacePos: Integer;
-  begin
-    Result := False;
-    ADirectiveType := '';
-    ADefineName := '';
-    AEndPos := AStart;
-
-    // Must start with {$
-    if (AStart > Length(AContent)) or (AContent[AStart] <> '{') then
-      Exit;
-    if (AStart + 1 > Length(AContent)) or (AContent[AStart + 1] <> '$') then
-      Exit;
-
-    // Find closing brace
-    BraceEnd := 0;
-    for J := AStart + 2 to Length(AContent) do
-    begin
-      if AContent[J] = '}' then
-      begin
-        BraceEnd := J;
-        Break;
-      end;
-    end;
-
-    if BraceEnd = 0 then
-      Exit; // No closing brace
-
-    DirectiveText := Copy(AContent, AStart + 2, BraceEnd - AStart - 2);
-    UpperText := UpperCase(Trim(DirectiveText));
-    AEndPos := BraceEnd;
-    Result := True;
-
-    // Parse directive type
-    if UpperText.StartsWith('IFDEF ') or (UpperText = 'IFDEF') then
-    begin
-      ADirectiveType := 'IFDEF';
-      SpacePos := Pos(' ', DirectiveText);
-      if SpacePos > 0 then
-        ADefineName := Trim(Copy(DirectiveText, SpacePos + 1, MaxInt));
-    end
-    else if UpperText.StartsWith('IFNDEF ') or (UpperText = 'IFNDEF') then
-    begin
-      ADirectiveType := 'IFNDEF';
-      SpacePos := Pos(' ', DirectiveText);
-      if SpacePos > 0 then
-        ADefineName := Trim(Copy(DirectiveText, SpacePos + 1, MaxInt));
-    end
-    else if UpperText.StartsWith('IFOPT ') then
-    begin
-      // Compiler option check - treat as unknown, keep content
-      ADirectiveType := 'IFOPT';
-    end
-    else if UpperText.StartsWith('IF ') then
-    begin
-      // Complex {$IF expression} - treat as unknown for now
-      ADirectiveType := 'IF';
-    end
-    else if UpperText.StartsWith('ELSE') then
-    begin
-      ADirectiveType := 'ELSE';
-    end
-    else if UpperText.StartsWith('ENDIF') or UpperText.StartsWith('IFEND') then
-    begin
-      ADirectiveType := 'ENDIF';
-    end
-    else if UpperText.StartsWith('ELSEIF ') then
-    begin
-      ADirectiveType := 'ELSEIF';
-    end
-    else
-    begin
-      ADirectiveType := 'OTHER'; // Not a conditional directive
-    end;
-  end;
-
-  procedure PushCondition(AParentActive, AKnownDefine, ABranchTaken: Boolean);
-  begin
-    if NestingLevel < MAX_NESTING then
-    begin
-      CondStack[NestingLevel].ParentActive := AParentActive;
-      CondStack[NestingLevel].WasKnownDefine := AKnownDefine;
-      CondStack[NestingLevel].BranchTaken := ABranchTaken;
-      Inc(NestingLevel);
-    end;
-  end;
-
-  procedure PopCondition;
-  begin
-    if NestingLevel > 0 then
-      Dec(NestingLevel);
-  end;
-
-var
-  DirectiveType, DefineName: string;
-  EndPos: Integer;
-  DefineResult: Integer;
-begin
-  ResultBuilder := TStringBuilder.Create;
-  try
-    Len := Length(AContent);
-    I := 1;
-    NestingLevel := 0;
-    CurrentActive := True;
-
-    while I <= Len do
-    begin
-      // Check for directive start
-      if (AContent[I] = '{') and (I + 1 <= Len) and (AContent[I + 1] = '$') then
-      begin
-        if ExtractDirective(AContent, I, DirectiveType, DefineName, EndPos) then
-        begin
-          if DirectiveType = 'IFDEF' then
-          begin
-            // Push current state and evaluate
-            DefineResult := IsDefineTrue(DefineName);
-
-            if not CurrentActive then
-            begin
-              // Parent inactive - this branch is inactive regardless
-              PushCondition(False, DefineResult <> 0, False);
-              CurrentActive := False;
-            end
-            else if DefineResult = 1 then
-            begin
-              // Define is TRUE - enter active branch
-              PushCondition(True, True, True);
-              CurrentActive := True;
-            end
-            else if DefineResult = -1 then
-            begin
-              // Define is FALSE - enter inactive branch
-              PushCondition(True, True, False);
-              CurrentActive := False;
-            end
-            else
-            begin
-              // Unknown define - keep content (assume TRUE)
-              PushCondition(True, False, True);
-              CurrentActive := True;
-            end;
-
-            I := EndPos + 1;
-            Continue;
-          end
-          else if DirectiveType = 'IFNDEF' then
-          begin
-            DefineResult := IsDefineTrue(DefineName);
-
-            if not CurrentActive then
-            begin
-              PushCondition(False, DefineResult <> 0, False);
-              CurrentActive := False;
-            end
-            else if DefineResult = -1 then
-            begin
-              // Define is FALSE, so IFNDEF is TRUE
-              PushCondition(True, True, True);
-              CurrentActive := True;
-            end
-            else if DefineResult = 1 then
-            begin
-              // Define is TRUE, so IFNDEF is FALSE
-              PushCondition(True, True, False);
-              CurrentActive := False;
-            end
-            else
-            begin
-              // Unknown - assume IFNDEF is TRUE
-              PushCondition(True, False, True);
-              CurrentActive := True;
-            end;
-
-            I := EndPos + 1;
-            Continue;
-          end
-          else if (DirectiveType = 'IF') or (DirectiveType = 'IFOPT') then
-          begin
-            // Complex IF - treat as unknown, keep content
-            PushCondition(CurrentActive, False, CurrentActive);
-            // CurrentActive stays the same
-            I := EndPos + 1;
-            Continue;
-          end
-          else if DirectiveType = 'ELSE' then
-          begin
-            if NestingLevel > 0 then
-            begin
-              // Toggle only if parent was active AND it was a known define
-              if CondStack[NestingLevel - 1].ParentActive then
-              begin
-                if CondStack[NestingLevel - 1].WasKnownDefine then
-                begin
-                  // Known define: toggle state
-                  CurrentActive := not CondStack[NestingLevel - 1].BranchTaken;
-                end
-                else
-                begin
-                  // Unknown define: we kept first branch, skip ELSE
-                  CurrentActive := False;
-                end;
-              end
-              else
-              begin
-                CurrentActive := False;
-              end;
-            end;
-
-            I := EndPos + 1;
-            Continue;
-          end
-          else if DirectiveType = 'ELSEIF' then
-          begin
-            // Treat ELSEIF as ELSE for now (simplified)
-            if NestingLevel > 0 then
-            begin
-              if CondStack[NestingLevel - 1].ParentActive and
-                 not CondStack[NestingLevel - 1].BranchTaken then
-                CurrentActive := True
-              else
-                CurrentActive := False;
-            end;
-
-            I := EndPos + 1;
-            Continue;
-          end
-          else if DirectiveType = 'ENDIF' then
-          begin
-            if NestingLevel > 0 then
-            begin
-              // Restore parent state
-              CurrentActive := CondStack[NestingLevel - 1].ParentActive;
-              PopCondition;
-            end;
-
-            I := EndPos + 1;
-            Continue;
-          end
-          else
-          begin
-            // OTHER directive (not conditional) - keep if active
-            if CurrentActive then
-              ResultBuilder.Append(Copy(AContent, I, EndPos - I + 1));
-            I := EndPos + 1;
-            Continue;
-          end;
-        end;
-      end;
-
-      // Regular character - copy if active
-      if CurrentActive then
-        ResultBuilder.Append(AContent[I]);
-
-      Inc(I);
-    end;
-
-    Result := ResultBuilder.ToString;
-  finally
-    ResultBuilder.Free;
-  end;
+    ProcessNode(Node.ChildNodes[I], Origin, SourceCode, Comments, Chunks);
 end;
 
 function TASTProcessor.TryParseContent(const AContent, AFilePath: string;
-  out AChunks: TCodeChunkList): Boolean;
+  out AChunks: TCodeChunkList; AInterfaceOnly: Boolean; AUseDefines: Boolean;
+  const AOriginalContent: string; AWin32: Boolean): Boolean;
 var
   J: Integer;
   Builder: TPasSyntaxTreeBuilder;
@@ -1026,13 +738,52 @@ begin
   try
     StringStream := TStringStream.Create(AContent, TEncoding.UTF8);
     try
-      IncludeHandler := TIncludeHandler.Create;
+      IncludeHandler := TIncludeHandler.Create(AFilePath, FIncludedSources);
       Builder.IncludeHandler := IncludeHandler;
+      Builder.InitDefinesDefinedByCompiler;
+      if AWin32 then
+      begin
+        Builder.RemoveDefine('WIN64');
+        Builder.RemoveDefine('CPUX64');
+        Builder.RemoveDefine('CPU64');
+        Builder.AddDefine('WIN32');
+        Builder.AddDefine('CPUX86');
+        Builder.AddDefine('CPU386');
+        Builder.AddDefine('CPU32');
+      end;
+      Builder.UseDefines := AUseDefines;
+      Builder.InterfaceOnly := AInterfaceOnly;
       FCurrentSection := csInterface;
 
       try
-        SyntaxTree := Builder.Run(StringStream);
+        SyntaxTree := Builder.Run(StringStream, AFilePath);
         try
+          if AInterfaceOnly and (Builder.Lexer.Lexer.TokenID <> ptImplementation) then
+            raise Exception.Create('Interface parsing stopped before implementation');
+          // Each processor owns its cache; parallel workers use separate instances.
+          // Refresh on every parse attempt, including preprocessed content.
+          if AOriginalContent <> '' then FSourceLines.Text := AOriginalContent
+          else FSourceLines.Text := AContent;
+          FSourceFileName := AFilePath;
+          if not FFragmentMode and (SyntaxTree.Typ = ntUnit) and SyntaxTree.HasAttribute(anName) then
+          begin
+            var UnitChunk := TCodeChunk.Create;
+            UnitChunk.ChunkType := ctUnit;
+            UnitChunk.Name := SyntaxTree.GetAttribute(anName);
+            UnitChunk.FullName := UnitChunk.Name;
+            UnitChunk.FileName := AFilePath;
+            UnitChunk.IsDeclaration := True;
+            UnitChunk.StartLine := 1;
+            for var LineNo := 0 to FSourceLines.Count - 1 do
+              if Trim(FSourceLines[LineNo]).ToLower.StartsWith('unit ') then
+              begin
+                UnitChunk.StartLine := LineNo + 1;
+                Break;
+              end;
+            UnitChunk.EndLine := UnitChunk.StartLine;
+            UnitChunk.Content := FSourceLines[UnitChunk.StartLine - 1];
+            TempChunks.Add(UnitChunk);
+          end;
           for J := 0 to Length(SyntaxTree.ChildNodes) - 1 do
           begin
             var ChildNode := SyntaxTree.ChildNodes[J];
@@ -1048,11 +799,21 @@ begin
           AChunks := TempChunks;
           TempChunks := nil;
           Result := True;
+          if AInterfaceOnly then FLastParseMode := 'interface'
+          else FLastParseMode := 'full';
+          FLastParseError := '';
         finally
           SyntaxTree.Free;
         end;
       except
-        // Parse failed - TempChunks will be freed below
+        on E: Exception do
+        begin
+          FLastParseError := E.ClassName + ': ' + E.Message;
+          if E is EParserException then
+            FLastParseError := Format('%s:%d:%d: %s',
+              [EParserException(E).FileName, EParserException(E).Line,
+               EParserException(E).Col, E.Message]);
+        end;
       end;
     finally
       StringStream.Free;
@@ -1063,36 +824,175 @@ begin
   end;
 end;
 
+function MaskSourceComments(const S: string): string;
+var
+  I, J, Depth: Integer;
+begin
+  Result := S;
+  I := 1;
+  while I <= Length(S) do
+  begin
+    if S[I] = '''' then
+    begin
+      Inc(I);
+      while I <= Length(S) do
+      begin
+        if S[I] = '''' then
+        begin
+          Inc(I);
+          if (I > Length(S)) or (S[I] <> '''') then Break;
+        end;
+        Inc(I);
+      end;
+      Continue;
+    end;
+    J := I;
+    if (S[I] = '{') and (I < Length(S)) and (S[I + 1] <> '$') then
+    begin
+      Depth := 1;
+      Inc(J);
+      while (J <= Length(S)) and (Depth > 0) do
+      begin
+        if S[J] = '{' then Inc(Depth)
+        else if S[J] = '}' then Dec(Depth);
+        Inc(J);
+      end;
+    end
+    else if (I < Length(S)) and (Copy(S, I, 2) = '//') then
+    begin
+      while (J <= Length(S)) and not CharInSet(S[J], [#10, #13]) do Inc(J);
+    end
+    else if (I < Length(S)) and (Copy(S, I, 2) = '(*') and
+            ((I + 2 > Length(S)) or (S[I + 2] <> '$')) then
+    begin
+      Inc(J, 2);
+      while (J < Length(S)) and (Copy(S, J, 2) <> '*)') do Inc(J);
+      J := Min(J + 2, Length(S) + 1);
+    end;
+    if J > I then
+    begin
+      while I < J do
+      begin
+        if not CharInSet(Result[I], [#10, #13]) then Result[I] := ' ';
+        Inc(I);
+      end;
+    end
+    else Inc(I);
+  end;
+end;
+
+function TASTProcessor.TrySourceFragments(const AContent, AFilePath: string;
+  out AChunks: TCodeChunkList): Boolean;
+var
+  Masked, Prefix, Wrapped: string;
+  Matches: TMatchCollection;
+  FragmentChunks: TCodeChunkList;
+begin
+  Result := False;
+  AChunks := TCodeChunkList.Create;
+  Masked := MaskSourceComments(AContent);
+  FFragmentMode := True;
+  try
+    Matches := TRegEx.Matches(Masked,
+      '(?ms)^[ \t]*\w+\s*=\s*class\b.*?^[ \t]*end\s*;');
+    for var Match in Matches do
+    begin
+      Prefix := Copy(Masked, 1, Match.Index - 1);
+      for var I := 1 to Length(Prefix) do
+        if not CharInSet(Prefix[I], [#10, #13]) then Prefix[I] := ' ';
+      Wrapped := Prefix + 'unit __lookup_fragment; interface type ' +
+        Match.Value + ' implementation end.';
+      if TryParseContent(Wrapped, AFilePath, FragmentChunks, False, False, AContent) then
+      begin
+        while FragmentChunks.Count > 0 do
+          AChunks.Add(FragmentChunks.Extract(FragmentChunks[0]));
+        FragmentChunks.Free;
+      end;
+    end;
+    if AChunks.Count > 0 then
+    begin
+      FLastParseMode := 'fragment-declarations';
+      Exit(True);
+    end;
+    Wrapped := 'program __lookup_fragment; begin ' + Masked + ' end.';
+    if TryParseContent(Wrapped, AFilePath, FragmentChunks, False, False, AContent) then
+    begin
+      AChunks.Free;
+      AChunks := FragmentChunks;
+      FLastParseMode := 'fragment-statements';
+      Result := AChunks.Count > 0;
+    end;
+  finally
+    FFragmentMode := False;
+  end;
+end;
+
 function TASTProcessor.ProcessSingleFile(AParsedFile: TParsedFile): TCodeChunkList;
 var
-  PreprocessedContent: string;
+  Content, FirstError, BestMode: string;
+  Candidate, Best: TCodeChunkList;
+  Phase, Attempt: Integer;
 begin
+  FLastParseError := '';
+  FLastFullParseError := '';
+  FLastParseMode := 'failed';
+  FIncludedSources.Clear;
   if not Assigned(AParsedFile) then
   begin
     Result := TCodeChunkList.Create;
     Exit;
   end;
 
-  // First attempt: parse original content
-  if TryParseContent(AParsedFile.Content, AParsedFile.FilePath, Result) then
-    Exit; // Success on first try
-
-  // First attempt failed - try preprocessing conditionals
-  PreprocessedContent := PreprocessConditionals(AParsedFile.Content);
-
-  // Second attempt: parse preprocessed content
-  if TryParseContent(PreprocessedContent, AParsedFile.FilePath, Result) then
+  Best := nil;
+  FirstError := '';
+  for Phase := 0 to 1 do
   begin
-    // Log that preprocessing helped
-    WriteLn(Format(#13'  [INFO] Parsed %s after preprocessing conditionals     ',
-      [ExtractFileName(AParsedFile.FilePath)]));
+    if Phase = 0 then Content := AParsedFile.Content
+    else Content := MaskSourceComments(AParsedFile.Content);
+    for Attempt := 0 to 5 do
+    begin
+      if TryParseContent(Content, AParsedFile.FilePath, Candidate,
+        Odd(Attempt), (Attempt < 2) or (Attempt >= 4), AParsedFile.Content, Attempt >= 4) then
+      begin
+        if (Candidate.Count > 1) then
+        begin
+          Best.Free;
+          if Attempt >= 4 then FLastParseMode := 'win32-' + FLastParseMode
+          else if Attempt >= 2 then FLastParseMode := 'conditional-' + FLastParseMode;
+          if Phase = 1 then FLastParseMode := 'comment-recovery-' + FLastParseMode;
+          Exit(Candidate);
+        end;
+        if not Assigned(Best) or (Candidate.Count > Best.Count) then
+        begin
+          Best.Free;
+          Best := Candidate;
+          BestMode := FLastParseMode;
+        end
+        else Candidate.Free;
+      end
+      else
+      begin
+        if FirstError = '' then FirstError := FLastParseError;
+        if (Phase = 0) and (Attempt = 0) then FLastFullParseError := FLastParseError;
+      end;
+    end;
+  end;
+  if Assigned(Best) and (Best.Count > 0) then
+  begin
+    FLastParseMode := BestMode;
+    FLastParseError := '';
+    Exit(Best);
+  end;
+  Best.Free;
+  if TrySourceFragments(AParsedFile.Content, AParsedFile.FilePath, Result) then
+  begin
+    FLastParseError := FirstError;
     Exit;
   end;
-
-  // Both attempts failed
-  Result := TCodeChunkList.Create;
-  WriteLn(Format(#13'  [WARN] Failed to parse %s (even after preprocessing)    ',
-    [ExtractFileName(AParsedFile.FilePath)]));
+  FLastParseMode := 'failed';
+  if FirstError <> '' then FLastParseError := FirstError;
+  WriteLn(Format(#13'  [WARN] Failed to parse %s: %s',
+    [ExtractFileName(AParsedFile.FilePath), FLastParseError]));
 end;
 
 function TASTProcessor.ProcessFiles(AFiles: TStringList): TCodeChunkList;

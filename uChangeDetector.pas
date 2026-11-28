@@ -181,6 +181,7 @@ implementation
 
 uses
   System.JSON,
+  uIndexFileFilter,
   System.StrUtils,
   FireDAC.Stan.Param;
 
@@ -251,6 +252,8 @@ function TChangeDetector.ShouldExcludeFile(const AFilePath: string): Boolean;
 var
   FileName: string;
 begin
+  if OutsideIndexFileList(AFilePath) then
+    Exit(True);
   FileName := ExtractFileName(AFilePath);
 
   // Match exclusions from uFolderScanner.pas
@@ -526,7 +529,7 @@ begin
         // Check if file was in this folder
         if SameText(ExtractFilePath(FilePath), IncludeTrailingPathDelimiter(AFolderPath)) then
         begin
-          if not TFile.Exists(FilePath) then
+          if not TFile.Exists(FilePath) or ShouldExcludeFile(FilePath) then
             ADeletedFiles.Add(FilePath);
         end;
       end;
@@ -726,7 +729,7 @@ begin
         FilePath := DeletedQuery.FieldByName('file_path').AsString;
 
         // Simple filesystem existence check - O(1) syscall
-        if not TFile.Exists(FilePath) then
+        if not TFile.Exists(FilePath) or ShouldExcludeFile(FilePath) then
         begin
           ADeletedFiles.Add(FilePath);
           Inc(ADeletedFileCount);

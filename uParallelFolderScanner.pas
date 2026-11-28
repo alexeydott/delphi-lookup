@@ -1,4 +1,4 @@
-﻿unit uParallelFolderScanner;
+unit uParallelFolderScanner;
 
 {
   TParallelFolderScanner - Parallel folder scanning for faster file discovery
@@ -140,6 +140,8 @@ type
 
 implementation
 
+uses uIndexFileFilter;
+
 { TParallelParsedFile }
 
 constructor TParallelParsedFile.Create(const AFilePath, AContent: string);
@@ -215,6 +217,8 @@ function TParallelFolderScanner.ShouldExcludeFile(const AFilePath: string): Bool
 var
   FileName: string;
 begin
+  if OutsideIndexFileList(AFilePath) then
+    Exit(True);
   FileName := ExtractFileName(AFilePath);
 
   // Exclude auto-generated type library files
@@ -464,7 +468,7 @@ begin
 
         if Length(Trim(FileContent)) > 0 then
         begin
-          ParsedFile := TParallelParsedFile.Create(FilePath, Trim(FileContent));
+          ParsedFile := TParallelParsedFile.Create(FilePath, FileContent);
           Result.AddObject(FilePath, ParsedFile);
         end;
 

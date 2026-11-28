@@ -103,6 +103,8 @@ type
     FSourceCategory: string;
     FExplicitFramework: string;
     FFrameworkDetector: TFrameworkDetector;
+    FLastFrameworkFile: string;
+    FLastFramework: string;
     FMappingFile: string;
     FDatabaseFile: string;
     FDatabaseExisted: Boolean;  // Track if database existed before indexing
@@ -423,6 +425,8 @@ procedure TDatabaseBuilder.CreateConnection(const ADatabaseFile: string; ALoadVe
 var
   FullPath: string;
 begin
+  FLastFrameworkFile := '';
+  FLastFramework := '';
   try
     // Ensure we have an absolute path
     if not TPath.IsPathRooted(ADatabaseFile) then
@@ -1364,6 +1368,9 @@ begin
       ctType: ChunkTypeStr := 'type';
       ctConst: ChunkTypeStr := 'const';
       ctVar: ChunkTypeStr := 'var';
+      ctUnit: ChunkTypeStr := 'unit';
+      ctResourceString: ChunkTypeStr := 'resourcestring';
+      ctReference: ChunkTypeStr := 'reference';
     else
       ChunkTypeStr := 'unknown';
     end;
@@ -1385,8 +1392,15 @@ begin
       Framework := FExplicitFramework
     else
     begin
-      UnitName := ChangeFileExt(ExtractFileName(AChunk.FileName), '');
-      Framework := DetectFramework(AChunk.FileName, UnitName);
+      // All chunks from a file have the same framework. Detecting it reloads
+      // the source, so do it once per contiguous file, not once per symbol.
+      if not SameText(FLastFrameworkFile, AChunk.FileName) then
+      begin
+        UnitName := ChangeFileExt(ExtractFileName(AChunk.FileName), '');
+        FLastFramework := DetectFramework(AChunk.FileName, UnitName);
+        FLastFrameworkFile := AChunk.FileName;
+      end;
+      Framework := FLastFramework;
     end;
 
     // Insert symbol

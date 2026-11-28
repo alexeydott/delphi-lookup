@@ -1,6 +1,8 @@
-﻿# CLAUDE.md
+# CLAUDE.md
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+This file provides guidance to AI coding agents working with delphi-lookup and Delphi/Pascal projects on this machine.
+
+Локальные инструкции по установке и использованию во всех Delphi-проектах: [AGENTS.md](AGENTS.md).
 
 ## Overview
 

@@ -37,6 +37,8 @@ type
 
 implementation
 
+uses uIndexFileFilter;
+
 { TParsedFile }
 
 constructor TParsedFile.Create(const AFilePath, AContent: string);
@@ -98,6 +100,8 @@ function TFolderScanner.ShouldExcludeFile(const AFilePath: string): Boolean;
 var
   FileName: string;
 begin
+  if OutsideIndexFileList(AFilePath) then
+    Exit(True);
   FileName := ExtractFileName(AFilePath);
 
   // Exclude auto-generated type library files (huge, not useful for search)
@@ -181,7 +185,7 @@ begin
 
           if Length(Trim(FileContent)) > 0 then
           begin
-            ParsedFile := TParsedFile.Create(FilePath, Trim(FileContent));
+            ParsedFile := TParsedFile.Create(FilePath, FileContent);
             Result.AddObject(FilePath, ParsedFile);
           end;
 

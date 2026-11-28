@@ -1,0 +1,99 @@
+"""Real parser regression tests; ASTCoverage.exe must be built first."""
+import json
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+
+class ASTCoverageTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.temp = tempfile.TemporaryDirectory()
+        cls.root = Path(cls.temp.name)
+        sources = {
+            'Resources.pas': "\n\nunit Resources; interface\nresourcestring\n SDirect = 'public';\nimplementation\nresourcestring SPrivate = 'private';\ntype TInternal = class end;\nconst CInternal = 3;\nend.",
+            'Features.inc': '{$DEFINE FEATURE_ENABLED}',
+            'Features.pas': 'unit Features; {$I Features.inc}\ninterface\n{$IFDEF FEATURE_ENABLED}\ntype TFeature = class end;\n{$ENDIF}\nimplementation end.',
+            'Shared.pas': '\ntype\n TIncluded = class\n public procedure IncludedMethod;\n end;\nimplementation end.',
+            'Wrapper.pas': 'unit Wrapper; interface\n{$I Shared.pas}',
+            'Generic.pas': 'unit Generic; interface\nuses System.Generics.Collections;\nprocedure Work(Items: TList<Integer>=nil);\nimplementation end.',
+            'Comment.pas': '{ Mustache {{sample}} documentation }\nunit Comment; interface\ntype TComment = class end;\nimplementation end.',
+            'Template.pas': 'Template instructions which are not Pascal\n TTemplate = class\n public procedure ActualMethod;\n end;',
+            'Statements.pas': "FSQL := 'SELECT {{braces}}';\nFOther := 'second';",
+            'Empty.pas': 'unit Empty; interface\n// type TNotADeclaration = class end;\nimplementation end.',
+            'Win32Only.pas': 'unit Win32Only; interface\n{$IFDEF WIN32}\ntype TWin32Only = class end;\n{$ENDIF}\nimplementation end.',
+            'BrokenBody.pas': 'unit BrokenBody; interface\ntype TGoodDeclaration = class end;\nimplementation\nprocedure Broken; begin this is invalid Pascal end;\nend.',
+            'MissingTerminator.pas': 'unit MissingTerminator;\ninterface\nprocedure Keep;\nimplementation\nprocedure Keep; begin end;\n',
+        }
+        for name, text in sources.items():
+            (cls.root / name).write_text(text, encoding='utf-8')
+        paths = [cls.root / name for name in sources if name.endswith('.pas') and name != 'Shared.pas']
+        manifest = cls.root / 'files.txt'
+        manifest.write_text('\n'.join(map(str, paths)), encoding='utf-8')
+        report = cls.root / 'report.json'
+        result = subprocess.run([str(Path(__file__).with_name('ASTCoverage.exe')), str(manifest), str(report)],
+            capture_output=True, timeout=30)
+        if result.returncode:
+            raise RuntimeError(result.stdout + result.stderr)
+        cls.rows = {Path(row['file']).name: row for row in json.loads(report.read_text(encoding='utf-8-sig'))}
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.temp.cleanup()
+
+    def symbols(self, filename):
+        return {symbol['name']: symbol for symbol in self.rows[filename]['full_symbols']}
+
+    def test_resources_and_implementation_declarations(self):
+        symbols = self.symbols('Resources.pas')
+        for name in ('SDirect', 'SPrivate', 'TInternal', 'CInternal'):
+            self.assertTrue(symbols[name]['declaration'])
+        self.assertEqual(symbols['SDirect']['line'], 5)
+        self.assertIn("SDirect = 'public'", symbols['SDirect']['content'])
+
+    def test_include_defines_and_source_coordinates(self):
+        self.assertIn('TFeature', self.symbols('Features.pas'))
+        symbol = self.symbols('Wrapper.pas')['TIncluded']
+        self.assertEqual(Path(symbol['file']), self.root / 'Shared.pas')
+        self.assertEqual(symbol['line'], 3)
+        self.assertTrue(symbol['content'].strip().startswith('TIncluded'))
+
+    def test_generic_close_adjacent_to_default_value(self):
+        self.assertIn('Work', self.symbols('Generic.pas'))
+        self.assertEqual(self.rows['Generic.pas']['full_mode'], 'full')
+
+    def test_comment_recovery_preserves_original_text_and_lines(self):
+        symbol = self.symbols('Comment.pas')['TComment']
+        self.assertEqual(symbol['line'], 3)
+        self.assertEqual(symbol['content'].strip(), 'type TComment = class end;')
+
+    def test_template_declarations_are_real_and_no_synthetic_unit_leaks(self):
+        symbols = self.symbols('Template.pas')
+        self.assertEqual(set(symbols), {'TTemplate', 'ActualMethod'})
+        self.assertEqual(symbols['TTemplate']['line'], 2)
+        self.assertNotIn('__lookup_fragment', symbols['TTemplate']['content'])
+
+    def test_sql_assignments_are_references_not_declarations(self):
+        symbols = self.symbols('Statements.pas')
+        self.assertEqual(set(symbols), {'FSQL', 'FOther'})
+        self.assertFalse(symbols['FSQL']['declaration'])
+        self.assertEqual(symbols['FOther']['line'], 2)
+        self.assertIn('{{braces}}', symbols['FSQL']['content'])
+
+    def test_empty_unit_does_not_invent_comment_symbols(self):
+        self.assertEqual(set(self.symbols('Empty.pas')), {'Empty'})
+
+    def test_win32_declarations_and_interface_recovery(self):
+        self.assertIn('TWin32Only', self.symbols('Win32Only.pas'))
+        self.assertIn('TGoodDeclaration', self.symbols('BrokenBody.pas'))
+        self.assertEqual(self.rows['BrokenBody.pas']['full_mode'], 'interface')
+
+    def test_error_coordinates_use_line_then_column(self):
+        row = self.rows['MissingTerminator.pas']
+        self.assertIn('MissingTerminator.pas:6:1:', row['full_original_error'])
+        self.assertIn('Keep', self.symbols('MissingTerminator.pas'))
+
+
+if __name__ == '__main__':
+    unittest.main()
