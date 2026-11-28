@@ -10,8 +10,9 @@ import unittest
 
 HOME = Path(os.environ.get('DELPHI_LOOKUP_TEST_HOME', str(Path(__file__).resolve().parents[1])))
 sys.path.insert(0, str(HOME / 'LSP'))
-from delphi_lsp import Server
 from native_session import NativeSession
+if os.name == 'nt':
+    from delphi_lsp import Server
 
 
 class Process:
@@ -68,6 +69,7 @@ class NoIndex:
         return []
 
 
+@unittest.skipUnless(os.name == 'nt', 'The hybrid engine uses Windows project-index locking')
 class ModelSyncTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix='lookup-model-sync-')
