@@ -29,6 +29,11 @@ All notable changes to delphi-lookup will be documented in this file.
   [DelphiAST fork](https://github.com/alexeydott/DelphiAST). Incorporated parser
   fixes for directives, numeric literals and diagnostics, and preserved source
   filenames when parsing streams and include directives at the start of a file.
+- Updated DelphiAST with explicit target compiler/RTL context, strong-alias
+  metadata, parsing through implementation uses, lexer/AST extension hooks and
+  portable project dependency indexing. See the parser's
+  [community integration notes](https://github.com/alexeydott/DelphiAST/blob/master/UPSTREAM.md#additional-community-integrations)
+  for source attribution and compatibility details.
 - Improved source selection and index maintenance with explicit file manifests,
   backup/build exclusions, nested-root and exact-content deduplication, library
   version precedence and removal of stale records from refreshed source sets.
