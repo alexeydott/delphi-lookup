@@ -21,6 +21,57 @@ Includes a **hybrid LSP server** for Delphi code navigation and identifier searc
 - **Framework Detection** - Multi-tier VCL/FMX/RTL classification (packages, uses clause, path)
 - **Scalable** - Tested with 672K+ symbols (3.2GB database)
 
+## CHANGELOG
+
+### 2026-11-29 — Fork updates
+
+#### Added
+
+- Hybrid LSP navigation combining project and shared-library index candidates
+  with the selected IDE's native DelphiLSP. Compiler navigation runs at the
+  original use site, and results identify their backend and approximation status.
+- A standard stdio MCP adapter built with the official Python SDK and a versioned
+  API contract. Agents can connect to a project, search identifiers, navigate,
+  synchronize unsaved documents, inspect status and refresh the project index.
+- Separate project/worktree indexes with background updates, a read-only shared
+  library database, writer locking and atomic publication of completed snapshots.
+- Configurable DelphiLSP recovery after process exits, transport failures,
+  request timeouts and idle hangs. Recovery preserves the selected IDE and project
+  configuration, replays the latest unsaved buffers and observes a total session
+  attempt budget. Concurrent failures share one replacement process.
+
+#### Changed
+
+- Expanded AST indexing to include implementation declarations, resource strings,
+  include files and compiler defines. Interface declarations remain available
+  when implementation parsing fails; sources without extracted AST symbols retain
+  full-text search coverage. Declaration fragments can be recovered from templates.
+- Replaced the bundled DelphiAST tree with a pinned submodule of the maintained
+  [DelphiAST fork](https://github.com/alexeydott/DelphiAST). Incorporated parser
+  fixes for directives, numeric literals and diagnostics, and preserved source
+  filenames when parsing streams and include directives at the start of a file.
+- Improved source selection and index maintenance with explicit file manifests,
+  backup/build exclusions, nested-root and exact-content deduplication, library
+  version precedence and removal of stale records from refreshed source sets.
+- Added build and installation scripts with executable/library backups, agent
+  integration installers and setup guides for Claude Code and Codex/ChatGPT
+  Desktop on a local Codex host. Updated the README, English agent instructions
+  and MCP contract documentation.
+
+#### Fixed
+
+- Cross-unit navigation to unsaved declarations after a native restart. Replayed
+  buffers are processed by the compiler model before the replacement is reported
+  connected, so clients do not need extra requests to the declaration module.
+- Compiler-model preparation for changed buffers is cached per native process
+  and document version, shared by concurrent requests and bounded by one timeout
+  for the whole batch. Closing and reopening a document invalidates preparation,
+  and equivalent document URIs share native state.
+- LSP framing, UTF-8 payload handling, UTF-16 position reporting, request IDs,
+  malformed-request handling and session shutdown. Unsupported semantic operations
+  are reported explicitly, and indexed fallbacks remain distinguishable from
+  native compiler results.
+
 ## Hybrid LSP server and agent tools
 
 The fork combines two navigation paths:
