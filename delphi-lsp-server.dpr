@@ -32,6 +32,7 @@ uses
   uDatabaseConnection in 'uDatabaseConnection.pas',
   uSearchTypes in 'uSearchTypes.pas',
   uQueryProcessor in 'uQueryProcessor.pas',
+  uHybridLauncher in 'LSP\uHybridLauncher.pas',
   uLSPTypes in 'LSP\uLSPTypes.pas',
   uLSPProtocol in 'LSP\uLSPProtocol.pas',
   uPositionResolver in 'LSP\uPositionResolver.pas',
@@ -44,6 +45,7 @@ var
 
 begin
   try
+    if LaunchHybrid then Exit;
     // Parse command line arguments
     DatabaseFile := '';
 
@@ -71,6 +73,8 @@ begin
         WriteLn('Options:');
         WriteLn('  -d, --database <path>  Path to delphi_symbols.db');
         WriteLn('  -l, --log <path>       Enable logging to file');
+        WriteLn('  --hybrid              Combine native DelphiLSP and background project indexes (Python 3.11+)');
+        WriteLn('  --hybrid --help       Show hybrid toolchain and project settings');
         WriteLn('  -h, --help             Show this help');
         WriteLn;
         WriteLn('Environment Variables:');

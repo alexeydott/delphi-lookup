@@ -35,6 +35,9 @@ try {
         }
         New-Item -ItemType Directory -Force "$InstallDir\Tools" | Out-Null
         Copy-Item "$PSScriptRoot\index-local-sources.py" "$InstallDir\Tools" -Force
+        New-Item -ItemType Directory -Force "$InstallDir\LSP" | Out-Null
+        Copy-Item "$repo\LSP\*.py" "$InstallDir\LSP" -Force
+        Copy-Item "$repo\LSP\requirements-mcp.txt" "$InstallDir\LSP" -Force
         Copy-Item "$repo\AGENTS.md" $InstallDir -Force
         Write-Output "Installed to $InstallDir; backup: $backup"
     }

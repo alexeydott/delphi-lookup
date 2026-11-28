@@ -103,7 +103,7 @@ begin
   AEndPos := 0;
   Len := Length(ALine);
 
-  if Len = 0 then
+  if (Len = 0) or (AColumn < 0) or (AColumn > Len) then
     Exit;
 
   // Convert 0-indexed column to 1-indexed string position

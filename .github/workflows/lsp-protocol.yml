@@ -1,0 +1,25 @@
+name: LSP protocol
+on:
+  push:
+  pull_request:
+jobs:
+  protocol:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Test framing and backend failure handling
+        run: python Tests/test-lsp-transport.py -v
+      - name: Test bounded recovery and document replay
+        run: python Tests/test-lsp-restart.py -v
+      - name: Install TOML configuration parser
+        run: python -m pip install "tomlkit>=0.13,<1"
+      - name: Test supported Codex configuration updates
+        run: python Tests/test-codex-setup.py -v

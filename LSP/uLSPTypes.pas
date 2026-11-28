@@ -349,6 +349,7 @@ begin
     // Convert Windows path to WSL URI: W:\Foo\Bar.pas -> file:///mnt/w/Foo/Bar.pas
     Encoded := WindowsToWSLPath(APath);
     Encoded := TNetEncoding.URL.Encode(Encoded);
+    Encoded := StringReplace(Encoded, '+', '%20', [rfReplaceAll]);
     Encoded := StringReplace(Encoded, '%2F', '/', [rfReplaceAll]);
     // file:// + /mnt/w/... = file:///mnt/w/...
     Result := 'file://' + Encoded;
@@ -358,6 +359,7 @@ begin
     // Windows URI: W:\Foo\Bar.pas -> file:///W:/Foo/Bar.pas
     Encoded := StringReplace(APath, '\', '/', [rfReplaceAll]);
     Encoded := TNetEncoding.URL.Encode(Encoded);
+    Encoded := StringReplace(Encoded, '+', '%20', [rfReplaceAll]);
     Encoded := StringReplace(Encoded, '%2F', '/', [rfReplaceAll]);
     Encoded := StringReplace(Encoded, '%3A', ':', [rfReplaceAll]);
     Result := 'file:///' + Encoded;

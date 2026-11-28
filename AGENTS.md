@@ -1,24 +1,25 @@
-# Инструкции для агентов
+# Agent instructions
 
-## Локальная установка и использование во всех Delphi-проектах
+## Installation and use across Delphi projects
 
-Использовать delphi-lookup при работе с любым Delphi/Pascal-проектом: для поиска
-объявлений, перегрузок и API RTL/VCL/FMX перед изменением кода. Найденные объявления
-проверять в исходном файле; индекс не заменяет чтение актуального кода и компиляцию.
-Для текстового поиска и проверки ссылок использовать также `rg`.
+Use delphi-lookup before editing any Delphi/Pascal project to locate declarations,
+overloads and RTL/VCL/FMX APIs. Verify results in the current source file; the
+index does not replace reading the checkout or compiling the actual project.
+Also use `rg` for text searches and reference checks.
 
-- Исходники инструмента: `D:\tools\delphi-lookup`.
-- RAD Studio 12: `D:\Embarcadero RAD Studio\23.0`.
-- Установка Win64: `D:\Embarcadero RAD Studio\23.0\tools\delphi-lookup`.
-- Общая база: `delphi_symbols.db` рядом с установленными EXE; библиотеки Delphi,
-  выбранные externals (`third_party`) и исходники Mappl/mappl_transport (`user`).
-- Утилиты: `delphi-lookup.exe`, `delphi-indexer.exe`, `delphi-lsp-server.exe`.
-- `sqlite3.dll` и `vec0.dll` находятся рядом с EXE. Режим по умолчанию — FTS5,
-  без внешнего сервиса embeddings.
-- Папка установки добавлена в пользовательский PATH; уже открытый терминал
-  может потребовать перезапуска. Надёжный способ вызова — полный путь.
+- Sources: `D:\tools\delphi-lookup`.
+- Default IDE: `D:\Embarcadero RAD Studio\23.0` (RAD Studio 12).
+- Win64 installation: `D:\Embarcadero RAD Studio\23.0\tools\delphi-lookup`.
+- Shared database: `delphi_symbols.db` beside the installed executables. It
+  contains Delphi libraries, selected externals (`third_party`), and
+  Mappl/mappl_transport sources (`user`).
+- Utilities: `delphi-lookup.exe`, `delphi-indexer.exe`, `delphi-lsp-server.exe`.
+- `sqlite3.dll` and `vec0.dll` are beside the executables. FTS5 is the default;
+  no external embedding service is required.
+- The installation is on the user PATH. Existing terminals may need restarting;
+  invoking executables by absolute path is more reliable.
 
-### Поиск библиотечного API (PowerShell)
+### Find library APIs (PowerShell)
 
 ```powershell
 $lookupHome = 'D:\Embarcadero RAD Studio\23.0\tools\delphi-lookup'
@@ -27,11 +28,11 @@ $lookupHome = 'D:\Embarcadero RAD Studio\23.0\tools\delphi-lookup'
 & "$lookupHome\delphi-indexer.exe" --list-folders
 ```
 
-### Работа с текущим проектом
+### Work with the current project
 
-Для каждого проекта создавать отдельную локальную базу вне Git. Не смешивать
-одноимённые символы разных проектов и worktree в общей библиотечной базе.
-Подставлять реальный корень текущего checkout и уникальный путь базы:
+Create a separate local database outside Git for each project/worktree. Do not
+mix same-named symbols from different projects or checkouts into the shared
+library database. Use the actual checkout root and a unique database path:
 
 ```powershell
 $lookupHome = 'D:\Embarcadero RAD Studio\23.0\tools\delphi-lookup'
@@ -42,13 +43,12 @@ New-Item -ItemType Directory -Path (Split-Path $projectDb) -Force | Out-Null
 & "$lookupHome\delphi-lookup.exe" 'TMyClass' --database $projectDb -n 10
 ```
 
-Повторять индексацию после существенных изменений или переключения ветки:
-обычный запуск обновляет индекс инкрементально; `--force` применять только при
-необходимости полной переиндексации. Для сторонних библиотек использовать
-`--category third_party` и ту же проектную базу. Для API Delphi обращаться
-к общей базе отдельно, без `--database $projectDb`.
+Refresh after substantial edits or branch changes. Normal runs are incremental;
+use `--force` when a full rebuild is needed. Add third-party libraries to that
+project database with `--category third_party`. Query Delphi APIs separately
+against the shared database, without `--database $projectDb`.
 
-### Обновление общей базы RAD Studio
+### Update the shared RAD Studio index
 
 ```powershell
 $lookupHome = 'D:\Embarcadero RAD Studio\23.0\tools\delphi-lookup'
@@ -56,60 +56,97 @@ $lookupHome = 'D:\Embarcadero RAD Studio\23.0\tools\delphi-lookup'
 & "$lookupHome\delphi-lookup.exe" 'TStringList' --category stdlib --with-timing
 ```
 
-Не запускать несколько индексаторов одновременно для одной базы. Если поиск
-пустой или устарел, проверить `--list-folders`, путь базы и актуальность исходников.
-LSP-сервер собран и установлен; подключение к конкретному клиенту настраивается
-отдельно по `claude-code/SETUP.md`.
+Never run concurrent indexers against one database. If search is empty or stale,
+check `--list-folders`, the database path and source freshness. The LSP server is
+built and installed; client configuration is in `claude-code/SETUP.md`.
 
-### Выбранные локальные библиотеки и Mappl
+### Curated local libraries and Mappl
 
-Глобальные инструкции: `C:\Users\atemu\.codex\AGENTS.md`.
-Обновление выбранных папок выполняет
+Global instructions: `C:\Users\atemu\.codex\AGENTS.md`.
+Update selected folders with
 `python D:\tools\delphi-lookup\Tools\index-local-sources.py`.
-Для полной переиндексации добавить `--force`; для проверки состава без запуска
-индексатора — `--inventory-only`.
+Add `--force` for a full rebuild or `--inventory-only` to inspect selection
+without launching the indexer.
 
-Скрипт исключает вложенные повторные корни, резервные и служебные папки,
-бэкапы файлов и точные копии по SHA-256. Для DevExpress совпадающие имена
-Pascal-модулей берутся из **dxvcl23**, из dxvcl25 — только уникальные модули.
-Одноимённые, но различающиеся исходники других проектов не удаляются.
+The script excludes nested duplicate roots, backup/build directories, backup
+files and exact SHA-256 copies. Prefer **dxvcl23** when DevExpress Pascal unit
+names overlap; include only unique units from dxvcl25. Do not discard same-named
+but different sources in other projects or treat class-name matches and overloads
+as duplicate files.
 
-Состояние и отчёты: `<папка установки>\local-index\progress.json`,
-`inventory.json`, `excluded.json`, `selected-files.txt` и журналы по папкам.
-Обновление выполняется в копии базы; действующая база заменяется только
-после успешного завершения и проверки, предыдущая версия сохраняется.
-Не запускать одновременно несколько обновлений.
+State and reports: `<installation>\local-index\progress.json`, `inventory.json`,
+`excluded.json`, `selected-files.txt`, and per-folder logs. Updates use a copied
+database; the live database is replaced only after successful indexing and
+validation. The previous database is retained. Do not run concurrent updates.
 
-Индексатор поддерживает переменную окружения `DELPHI_LOOKUP_FILE_LIST`:
-путь к UTF-8 файлу с абсолютными путями разрешённых исходников, по одному
-на строку. Скрипт устанавливает её только для дочерних индексаторов.
-Без переменной поведение сканирования остаётся прежним.
+`DELPHI_LOOKUP_FILE_LIST` names a UTF-8 manifest of allowed absolute source paths,
+one per line. The script sets it only for child indexers. Without this variable,
+normal scanning behavior is preserved.
 
-Файлы, для которых AST не извлёк символов, скрипт сохраняет целиком для
-полнотекстового поиска как записи типа `file`, без вымышленных объявлений.
-Их список находится в `coverage.json` (`fallback_files`). Перед заменой базы
-скрипт перестраивает FTS5 и проверяет его согласованность с таблицей символов.
+Files without extracted AST symbols are retained in full for text search as
+`file` records, without fabricated declarations. See `coverage.json` under
+`fallback_files`. Before publication, the script rebuilds FTS5 and verifies its
+consistency with the symbols table.
 
-AST-индексация учитывает `resourcestring`, объявления в `implementation`,
-компиляторные defines и include-файлы. Пустой модуль имеет запись `unit`;
-SQL-присваивания в отдельном фрагменте — записи `reference`, не объявления.
-При синтаксически повреждённом `implementation` сохраняется AST интерфейса.
-Для шаблонов классов допускается разбор отдельных деклараций без изменения
-исходников; координаты и текст остаются из оригинального файла.
-После изменений include-файлов или компиляторных defines выполнять обновление
-с `--force`: обычная инкрементальная проверка отслеживает изменения самих `.pas`.
+AST indexing includes `resourcestring`, declarations in `implementation`, parser
+compiler defines and include files. Empty units get `unit` records; standalone
+SQL assignments get `reference` records, not declarations. If an implementation
+is syntactically broken, the interface AST is retained. Class templates can be
+parsed as individual declarations without editing sources; coordinates and
+content still come from the original file. After include-file or compiler-define
+changes, refresh with `--force`: ordinary incremental checks track `.pas` files.
 
-### Сборка форка
+### Build the fork
 
-Основной remote: https://github.com/alexeydott/delphi-lookup.
-DelphiAST подключён как закреплённый submodule из
-https://github.com/alexeydott/DelphiAST; перед сборкой выполнять
-`git submodule update --init --recursive`.
+Primary remote: https://github.com/alexeydott/delphi-lookup.
+DelphiAST is a pinned submodule of https://github.com/alexeydott/DelphiAST.
+Run `git submodule update --init --recursive` before building.
 
-Сборка всех трёх утилит и ASTCoverage на Delphi 23.0 Win64 Release:
-`powershell -File Tools\build-local.ps1`.
-Для установки с резервной копией EXE/DLL добавить `-Install`.
-Пути меняются параметрами `-DelphiRoot` и `-InstallDir`.
-Базы при установке не заменяются. Проверка установленной копии:
+Build all three utilities and ASTCoverage with Delphi 23.0 Win64 Release:
+`powershell -ExecutionPolicy Bypass -File Tools\build-local.ps1`.
+Add `-Install` to install with EXE/DLL backups. Override `-DelphiRoot` and
+`-InstallDir` when needed. Installation does not replace symbol databases.
+Check the installed tools with:
 `python Tests\test-tools-smoke.py --bin-dir "D:\Embarcadero RAD Studio\23.0\tools\delphi-lookup"`.
-`DELPHI_LOOKUP_HOME` задаёт другую установку для index-local-sources.py.
+`DELPHI_LOOKUP_HOME` selects another installation for index-local-sources.py.
+
+### Hybrid navigation for agents
+
+`delphi-lsp-server.exe --hybrid` combines a separate project index and shared
+library database with native DelphiLSP from the selected IDE. The MCP adapter
+`LSP/mcp_bridge.py` exposes the same backend to Codex, Claude Code and other MCP
+clients. Register it with `Tools/install-agent-integrations.ps1`.
+
+Start with `delphi_connect`, specifying an absolute workspace, the correct
+`delphi_root`, and the matching project/IDE `.delphilsp.json`. Check
+`delphi_status`. Use `delphi_search` with `project`, `index` or `all`, then
+`delphi_navigation` at the original use site. Coordinates are zero-based UTF-16.
+Check `backend` and `approximate`: the index does not resolve types or overloads.
+Synchronize unsaved text with `delphi_open_document`. After external edits or a
+branch switch, use `delphi_reindex`; use `force` after include/define changes.
+The native child receives its environment through the selected IDE's rsvars.bat.
+Never substitute another installation's DelphiLSP, compiler DLL, DCUs, source or
+browsing paths. Details and limits: README.md and claude-code/SETUP.md.
+
+Native crash/hang recovery is bounded by `native_restart_attempts` (default 3),
+`native_timeout` (20 seconds) and `native_health_interval` (30 seconds) on
+`delphi_connect`; corresponding CLI flags use hyphens. Inspect restart counters
+in `delphi_status`. Recovery preserves the selected IDE/configuration and replays
+unsaved buffers. A zero attempt budget disables recovery; a zero health interval
+disables idle heartbeat checks. Reconnect to reset the session budget.
+
+### Codex and ChatGPT Desktop setup
+
+Use `powershell -ExecutionPolicy Bypass -File codex-chatgpt\install.ps1` to build,
+install and register the standard stdio MCP adapter. For an existing matching
+installation, add `-SkipBuild`. ChatGPT Desktop, Codex CLI and the IDE extension
+share MCP configuration on the same Codex host. Restart the MCP connection and
+check `/mcp` after registration. GUI-only setup uses `-ManualConfiguration` and
+the generated connection-fields JSON. Instructions: `codex-chatgpt/SETUP.md`;
+API 2.x contract: `codex-chatgpt/MCP-CONTRACT.md`.
+
+The adapter uses the official MCP SDK and calls the common engine directly.
+Existing tool names/field meanings stay stable within API 2.x; new optional
+fields may be added. Treat `apiVersion`, selected workspace/IDE, provenance,
+index readiness and restart counters as explicit session state. Use a separate
+connection for another project or switch deliberately with `delphi_connect`.

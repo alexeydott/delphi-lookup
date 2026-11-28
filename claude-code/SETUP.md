@@ -1,253 +1,153 @@
-# Claude Code Setup for delphi-lookup
+# Agent setup: Codex, Claude Code and other clients
 
-This guide configures Claude Code to use delphi-lookup for Pascal/Delphi development:
+Use the same hybrid LSP backend for every client. See the
+[README](../README.md#hybrid-lsp-server-and-agent-tools) for IDE selection,
+index lifetime, supported methods and accuracy limits.
 
-- **delphi-lookup skill** — teaches Claude Code to prefer `delphi-lookup.exe` over Grep for symbol searches
-- **LSP plugin** — provides go-to-definition, hover, find-references, and document-symbols directly as Claude Code tools
+## Build and install
 
-## Prerequisites
-
-1. **Build the tools** (requires RAD Studio 12):
-   - `delphi-indexer.exe` — indexes your Pascal source code
-   - `delphi-lookup.exe` — command-line symbol search
-   - `delphi-lsp-server.exe` — LSP server (Win64 only)
-
-2. **Create your index**:
-   ```bash
-   # Index your project (Windows paths for .exe arguments)
-   delphi-indexer.exe "C:\YourProject\src" --category user
-
-   # Index Delphi standard library (optional but recommended)
-   delphi-indexer.exe "C:\Program Files (x86)\Embarcadero\Studio\23.0\source\rtl" --category stdlib
-   delphi-indexer.exe "C:\Program Files (x86)\Embarcadero\Studio\23.0\source\vcl" --category stdlib
-   ```
-
-3. Note the absolute paths to:
-   - `delphi-lsp-server.exe`
-   - `delphi_symbols.db` (in Windows format, e.g., `C:\tools\delphi_symbols.db`)
-
----
-
-## 1. Install the delphi-lookup Skill
-
-The skill teaches Claude Code to use `delphi-lookup.exe` for symbol searches instead of Grep.
-
-**WSL / Linux:**
-```bash
-mkdir -p ~/.claude/skills/delphi-lookup
-cp claude-code/skill.md ~/.claude/skills/delphi-lookup/skill.md
+```powershell
+git submodule update --init --recursive
+powershell -ExecutionPolicy Bypass -File Tools\build-local.ps1 -Install
 ```
 
-**Windows (cmd):**
-```cmd
-mkdir "%USERPROFILE%\.claude\skills\delphi-lookup"
-copy claude-code\skill.md "%USERPROFILE%\.claude\skills\delphi-lookup\skill.md"
+Defaults: Delphi at `D:\Embarcadero RAD Studio\23.0`, installed tools in its
+`tools\delphi-lookup` directory. Hybrid mode needs Python 3.11+. The standalone
+indexed LSP does not need Python. The MCP adapter additionally needs the MCP SDK;
+the agent installer creates an isolated virtual environment for it.
+
+## Codex and Claude Code: MCP
+
+```powershell
+powershell -ExecutionPolicy Bypass -File Tools\install-agent-integrations.ps1 -Codex -ClaudeMcp
 ```
 
-Add to your CLAUDE.md (`~/.claude/CLAUDE.md` or `%USERPROFILE%\.claude\CLAUDE.md`):
+This registers the `delphi-lookup` MCP server with both clients, using their CLI
+configuration commands. Omit either switch to configure only that client. It
+backs up existing configuration before registration; it does not remove unrelated
+MCP servers. Restart the client after registration.
 
-```markdown
-## Delphi Symbol Lookup
-
-**CRITICAL**: To find WHERE a Pascal symbol is defined:
-1. **FIRST**: Use delphi-lookup.exe
-2. **FALLBACK**: Use Grep only if delphi-lookup returns no results
-
-| Situation | Command |
-|-----------|---------|
-| "Undeclared identifier: X" error | `delphi-lookup.exe "X" -n 5` |
-| Find function/type definition | `delphi-lookup.exe "SymbolName" -n 5` |
-
-**Why**: Sub-millisecond cached FTS5 search vs sequential file scanning.
-```
-
----
-
-## 2. Install the LSP Plugin
-
-The LSP plugin gives Claude Code native tool access to:
-
-| Operation | What it does | Value |
-|-----------|-------------|-------|
-| `documentSymbol` | Lists all symbols in a file with types and line numbers | Best feature — structured file overview in one call |
-| `hover` | Shows full class/function declaration as formatted markdown | Rich preview with comments |
-| `goToDefinition` | Navigates to where a symbol is defined | Works, but `delphi-lookup.exe` is often better |
-| `findReferences` | Finds files referencing a symbol | Works, but Grep is more reliable |
-| `workspaceSymbol` | Searches symbols by name | Not functional in Claude Code (see [Known Issues](#known-issues)) |
-
-### Automatic Installation
-
-**Windows (cmd or PowerShell):**
-
-```cmd
-cd C:\path\to\delphi-lookup
-claude-code\install-lsp-plugin.bat "C:\tools\delphi-lsp-server.exe" "C:\tools\delphi_symbols.db"
-```
-
-**WSL / Linux:**
-
-```bash
-cd /path/to/delphi-lookup
-./claude-code/install-lsp-plugin.sh /mnt/w/tools/delphi-lsp-server.exe "W:\tools\delphi_symbols.db"
-```
-
-Both scripts:
-1. Create the plugin directory structure under `%USERPROFILE%\.claude\skills\` (Windows) or `~/.claude/skills/` (WSL)
-2. Generate `plugin.json` with your paths
-3. Tell you what to add to `settings.json`
-
-### Manual Installation
-
-If you prefer to do it by hand:
-
-#### Step 1: Create plugin directory structure
-
-**Windows:** `%USERPROFILE%\.claude\skills\delphi-lsp\`
-**WSL/Linux:** `~/.claude/skills/delphi-lsp/`
-
-```
-.claude/skills/delphi-lsp/
-├── .claude-plugin/
-│   └── marketplace.json
-└── plugins/
-    └── delphi-lsp/
-        └── .claude-plugin/
-            └── plugin.json
-```
-
-#### Step 2: Create marketplace.json
-
-File: `~/.claude/skills/delphi-lsp/.claude-plugin/marketplace.json`
+For another MCP client, configure stdio with:
 
 ```json
 {
-  "name": "delphi-lsp-marketplace",
-  "owner": {
-    "name": "delphi-lookup"
-  },
-  "metadata": {
-    "description": "Delphi/Pascal LSP server using delphi-lookup index"
-  },
-  "plugins": [
-    {
-      "name": "delphi-lsp",
-      "source": "./plugins/delphi-lsp",
-      "description": "Delphi/Pascal language server for go-to-definition, find-references, hover, and document symbols",
-      "version": "1.1.0",
-      "author": {
-        "name": "delphi-lookup"
-      }
-    }
-  ]
+  "command": "D:\\Embarcadero RAD Studio\\23.0\\tools\\delphi-lookup\\.venv-mcp\\Scripts\\python.exe",
+  "args": ["D:\\Embarcadero RAD Studio\\23.0\\tools\\delphi-lookup\\LSP\\mcp_bridge.py"]
 }
 ```
 
-#### Step 3: Create plugin.json
-
-File: `~/.claude/skills/delphi-lsp/plugins/delphi-lsp/.claude-plugin/plugin.json`
+Start each project session with `delphi_connect`:
 
 ```json
 {
-  "name": "delphi-lsp",
-  "version": "1.1.0",
-  "description": "Delphi/Pascal language server using delphi-lookup index",
-  "lspServers": {
-    "delphi": {
-      "command": "/path/to/delphi-lsp-server.exe",
-      "args": ["--database", "C:\\path\\to\\delphi_symbols.db"],
-      "extensionToLanguage": {
-        ".pas": "pascal",
-        ".dpr": "pascal",
-        ".dpk": "pascal",
-        ".inc": "pascal"
-      },
-      "startupTimeout": 10000
-    }
-  }
+  "workspace": "D:\\Projects\\MyApp",
+  "delphi_root": "D:\\Embarcadero RAD Studio\\23.0",
+  "settings_file": "D:\\Projects\\MyApp\\MyApp.delphilsp.json"
 }
 ```
 
-**Important**: Replace the paths:
-- `command` — absolute path to `delphi-lsp-server.exe`
-  - **Windows**: `"C:\\tools\\delphi-lsp-server.exe"`
-  - **WSL**: `"/mnt/w/tools/delphi-lsp-server.exe"`
-- `args` — database path in **Windows format** always (the `.exe` uses Windows path resolution)
-  - `"C:\\tools\\delphi_symbols.db"` or `"W:\\tools\\delphi_symbols.db"`
+The settings must come from that IDE's actual project/platform/configuration.
+Do not substitute another installation's executable, compiler DLL, DCUs, source
+or browsing paths. The backend calls the selected IDE's `rsvars.bat` for its child
+process environment. If native setup is missing or invalid, inspect
+`delphi_status`; index search remains usable, but it is not semantic navigation.
 
-#### Step 4: Register in settings.json
+Use `delphi_search` with `scope` set to `project`, `index` or `all`, then
+`delphi_navigation` at the original use site. Check its `backend` and
+`approximate` fields. Coordinates are zero-based UTF-16. `delphi_open_document`
+synchronizes an unsaved buffer without writing the source file. After external
+changes or a branch switch, call `delphi_reindex`; use `force` for include/define
+changes. Indexing is asynchronous, so inspect `delphi_status` before treating an
+empty project search as authoritative.
 
-Add to `~/.claude/settings.json` (on Windows: `%USERPROFILE%\.claude\settings.json`):
+## Claude Code: LSP plugin
 
-```json
-{
-  "enabledPlugins": {
-    "delphi-lsp@delphi-lsp-marketplace": true
-  },
-  "extraKnownMarketplaces": {
-    "delphi-lsp-marketplace": {
-      "source": {
-        "source": "directory",
-        "path": "<ABSOLUTE_PATH_TO>/.claude/skills/delphi-lsp"
-      }
-    }
-  }
-}
+For the built-in LSP tool interface instead of MCP:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File claude-code\install-lsp-plugin.ps1 `
+  -ServerPath 'D:\Embarcadero RAD Studio\23.0\tools\delphi-lookup\delphi-lsp-server.exe' `
+  -DatabasePath 'D:\Embarcadero RAD Studio\23.0\tools\delphi-lookup\delphi_symbols.db' `
+  -DelphiRoot 'D:\Embarcadero RAD Studio\23.0'
 ```
 
-Replace `<ABSOLUTE_PATH_TO>` with your home directory using **forward slashes**:
-- **Windows**: `C:/Users/john/.claude/skills/delphi-lsp`
-- **WSL**: `/home/john/.claude/skills/delphi-lsp`
+The script generates a local marketplace under
+`%USERPROFILE%\.claude\skills\delphi-lsp`. Optional arguments:
 
-> **Tip**: The install scripts print the exact path to use. Run `install-lsp-plugin.bat` or `.sh` first and copy from there.
+- `-SettingsFile`: select the exact IDE-generated project configuration. Without
+  it, the backend requires exactly one `.delphilsp.json` at the workspace root.
+- `-Python`: absolute Python executable for hybrid mode.
+- `-PluginDir`: another local marketplace destination.
+- `-StateHome`: relocate project index caches outside the checkout.
 
-#### Step 5: Restart Claude Code
+The installer uses an ASCII command wrapper with Unicode environment variables
+for executable/database/IDE paths. This supports installation paths containing
+spaces without placing whitespace in Claude Code's LSP `command` field.
 
-The LSP server starts automatically when you open a `.pas` file.
+Register and enable the generated plugin:
 
----
-
-## 3. Optional: Auto-allow permissions
-
-Add to your `settings.json` (same file from Step 4) under `permissions.allow`:
-
-```json
-"Bash(delphi-lookup.exe:*)",
-"Bash(delphi-indexer.exe:*)"
+```powershell
+claude plugin validate "$env:USERPROFILE\.claude\skills\delphi-lsp\plugins\delphi-lsp" --strict
+claude plugin marketplace add "$env:USERPROFILE\.claude\skills\delphi-lsp"
+claude plugin install delphi-lsp@delphi-lsp-marketplace
 ```
 
----
+The `.bat` installer delegates to the PowerShell installer. The existing shell
+installer uses the standalone indexed LSP compatibility mode; prefer the PowerShell
+installer for explicit IDE/project selection on Windows. The generated LSP entry
+starts `delphi-lsp-server.exe --hybrid` with a 45-second startup allowance.
+
+`goToDefinition`, `hover`, `documentSymbol`, `findReferences` and `workspaceSymbol`
+use standard LSP methods. Native navigation features are advertised only when the
+selected DelphiLSP supports them. Empty workspace queries enumerate a bounded
+set; they no longer fail. If a client's LSP tool cannot supply a search query,
+use the MCP `delphi_search` tool or `delphi-lookup.exe` with the appropriate DB.
+
+Avoid starting duplicate MCP and LSP sessions in large projects unless both tool
+interfaces are needed: each session has a native compiler model. Project index
+writers coordinate, and project indexes remain separate from the shared index.
+
+## Recovery settings
+
+Native DelphiLSP is automatically restarted after a crash or an unresponsive
+request/health check, using the same selected IDE and project configuration.
+Open unsaved buffers are replayed, including edits made during recovery. The
+session has a finite total restart budget; exhaustion leaves index search active.
+
+MCP `delphi_connect` options: `native_restart_attempts` (default 3),
+`native_timeout` (20 seconds) and `native_health_interval` (30 seconds). The LSP
+CLI equivalents are `--native-restart-attempts`, `--native-timeout` and
+`--native-health-interval`. The PowerShell plugin installer accepts
+`-NativeRestartAttempts`, `-NativeTimeout` and `-NativeHealthInterval`.
+Use zero attempts to disable restarts, or a zero health interval to disable only
+idle heartbeats. Successful queries do not reset the budget; reconnect to reset
+it. Inspect counters and the failure reason through `delphi_status`.
+The Codex installer sets this MCP server's tool timeout to 300 seconds; adjust
+client timeouts if increasing the native response timeout/retry budget.
+
+## Other LSP clients
+
+Launch `delphi-lsp-server.exe --hybrid --delphi-root <IDE> --settings <config>`
+with stdio transport and send the project root in `initialize`. The wire format
+is JSON-RPC with byte-counted UTF-8 Content-Length frames and UTF-16 positions.
+The server waits for `exit` after `shutdown` and supports cancellation. It sends
+no console text on the protocol stream.
+
+Custom requests are documented in the README. Full client-native DelphiLSP
+compatibility is limited to the capabilities actually negotiated; the broker is
+not a replacement for every IDE extension or compiler build check.
 
 ## Verification
 
-After installation, restart Claude Code and test:
-
-```
-# Test LSP — should show symbols with types and line numbers
-Open any .pas file and ask Claude to list its symbols using documentSymbol
-
-# Test LSP hover — should show formatted class declaration
-Ask Claude to hover over a known symbol in a .pas file
-
-# Test delphi-lookup skill — should use delphi-lookup.exe, not Grep
-Ask: "Search for TStringList using delphi-lookup"
+```powershell
+python Tests\test-tools-smoke.py
+python Tests\test-lsp-contract.py
+python Tests\test-lsp-transport.py
+python Tests\test-lsp-restart.py
+& 'D:\Embarcadero RAD Studio\23.0\tools\delphi-lookup\.venv-mcp\Scripts\python.exe' Tests\test-lsp-mcp.py
 ```
 
----
-
-## Known Issues
-
-### workspaceSymbol returns no results
-
-**Status**: Claude Code bug ([#17149](https://github.com/anthropics/claude-code/issues/17149))
-
-Claude Code sends `{"query":""}` for `workspace/symbol` requests instead of extracting the symbol name from the file position. The LSP server returns an error message guiding you to use `delphi-lookup.exe` as a workaround.
-
-This cannot be fixed from the server side. Use `delphi-lookup.exe` for workspace-wide symbol search.
-
-### Database path must be Windows format (WSL only)
-
-When running under WSL, the `--database` argument in `plugin.json` must use Windows-format paths (`C:\...` or `W:\...`) because `delphi-lsp-server.exe` is a Windows executable. The `command` path can use WSL format (`/mnt/w/...`). On Windows native, all paths are already in the correct format.
-
-### Server requires Win64
-
-`delphi-lsp-server.exe` must be compiled as Win64 (for sqlite-vec compatibility). The project enforces this with a compile-time check.
+The contract tests exercise the real Win64 indexed server and real DelphiLSP from
+RAD Studio 23.0, including a cross-unit definition and hover. The MCP test uses
+an actual MCP SDK client and the shared navigation/index engine. Configuration
+validation alone is not a navigation test.

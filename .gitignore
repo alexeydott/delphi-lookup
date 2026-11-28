@@ -138,3 +138,6 @@ framework-overrides.json
 # Delphi MSBuild generated resource inputs
 *.vrc
 *.$manifest
+
+# Optional local MCP Python environment
+.venv-mcp/

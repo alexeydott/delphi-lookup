@@ -28,7 +28,10 @@ type
     FDatabaseFile: string;
     FInitialized: Boolean;
     FShutdownRequested: Boolean;
+    FExitRequested: Boolean;
+    FDocuments: TDictionary<string, string>;
     FWorkspaceFolders: TStringList;
+    procedure SyncDocument(const AMethod: string; AParams: TJSONValue);
 
     // Message handling
     procedure HandleMessage(const AMessage: TLSPMessage);
@@ -88,10 +91,12 @@ begin
   FInitialized := False;
   FShutdownRequested := False;
   FWorkspaceFolders := TStringList.Create;
+  FDocuments := TDictionary<string, string>.Create;
 end;
 
 destructor TLSPServer.Destroy;
 begin
+  FDocuments.Free;
   FWorkspaceFolders.Free;
   if Assigned(FQueryProcessor) then
     FQueryProcessor.Free;
@@ -111,13 +116,13 @@ begin
   if GetEnvironmentVariable('DELPHI_LSP_LOG') <> '' then
     TLSPProtocol.EnableLogging(GetEnvironmentVariable('DELPHI_LSP_LOG'));
 
-  while not FShutdownRequested do
+  while not FExitRequested do
   begin
     if not TLSPProtocol.ReadMessage(Message) then
       Break;  // EOF or error
 
     try
-      HandleMessage(Message);
+      if Message.Method <> '' then HandleMessage(Message);
     finally
       if Assigned(Message.Params) then
         Message.Params.Free;
@@ -140,11 +145,22 @@ end;
 
 procedure TLSPServer.DispatchMethod(const AMessage: TLSPMessage);
 var
-  Response: TJSONValue;
+  Response, OwnedResponse: TJSONValue;
 begin
   Response := nil;
 
   try
+    if FShutdownRequested then
+    begin
+      if AMessage.HasID then TLSPProtocol.WriteError(AMessage.ID, ecInvalidRequest, 'Server has shut down');
+      Exit;
+    end;
+    if (AMessage.Params <> nil) and not (AMessage.Params is TJSONObject) and
+       not (AMessage.Params is TJSONNull) then
+    begin
+      if AMessage.HasID then TLSPProtocol.WriteError(AMessage.ID, ecInvalidParams, 'Parameters must be an object');
+      Exit;
+    end;
     // Lifecycle methods
     if AMessage.Method = 'initialize' then
       Response := HandleInitialize(AMessage.Params)
@@ -169,7 +185,10 @@ begin
             (AMessage.Method = 'textDocument/didChange') or
             (AMessage.Method = 'textDocument/didClose') or
             (AMessage.Method = 'textDocument/didSave') then
-      Exit
+    begin
+      SyncDocument(AMessage.Method, AMessage.Params);
+      Exit;
+    end
 
     // Document methods
     else if AMessage.Method = 'textDocument/definition' then
@@ -195,7 +214,11 @@ begin
 
     // Send response for requests (not notifications)
     if AMessage.HasID then
-      TLSPProtocol.WriteResponse(AMessage.ID, Response)
+    begin
+      OwnedResponse := Response;
+      Response := nil;
+      TLSPProtocol.WriteResponse(AMessage.ID, OwnedResponse);
+    end
     else if Assigned(Response) then
       Response.Free;
 
@@ -216,6 +239,8 @@ var
   ServerInfo: TJSONObject;
   RootURI: string;
 begin
+  if FInitialized then raise EArgumentException.Create('Already initialized');
+  FInitialized := True;
   // Extract workspace root
   if (AParams <> nil) and (AParams is TJSONObject) then
   begin
@@ -244,7 +269,8 @@ begin
 
   // Build capabilities response
   Capabilities := TJSONObject.Create;
-  Capabilities.AddPair('textDocumentSync', TJSONNumber.Create(0));
+  Capabilities.AddPair('textDocumentSync', TJSONNumber.Create(1));
+  Capabilities.AddPair('positionEncoding', 'utf-16');
   Capabilities.AddPair('definitionProvider', TJSONBool.Create(True));
   Capabilities.AddPair('referencesProvider', TJSONBool.Create(True));
   Capabilities.AddPair('hoverProvider', TJSONBool.Create(True));
@@ -274,13 +300,40 @@ end;
 procedure TLSPServer.HandleExit;
 begin
   if FShutdownRequested then
-    Halt(0)
+    System.ExitCode := 0
   else
-    Halt(1);
+    System.ExitCode := 1;
+  FExitRequested := True;
+end;
+
+procedure TLSPServer.SyncDocument(const AMethod: string; AParams: TJSONValue);
+var
+  Path, Text: string;
+  Changes: TJSONArray;
+  Change: TJSONValue;
+begin
+  Path := LowerCase(URIToFilePath(AParams.GetValue<string>('textDocument.uri')));
+  if AMethod = 'textDocument/didClose' then
+    FDocuments.Remove(Path)
+  else if AMethod = 'textDocument/didOpen' then
+    FDocuments.AddOrSetValue(Path, AParams.GetValue<string>('textDocument.text'))
+  else if AMethod = 'textDocument/didChange' then
+  begin
+    Changes := AParams.GetValue<TJSONArray>('contentChanges');
+    for Change in Changes do
+    begin
+      if Change.GetValue<TJSONValue>('range', nil) <> nil then
+        raise EArgumentException.Create('Full document sync required');
+      FDocuments.AddOrSetValue(Path, Change.GetValue<string>('text'));
+    end;
+  end
+  else if AParams.TryGetValue<string>('text', Text) then
+    FDocuments.AddOrSetValue(Path, Text);
 end;
 
 function TLSPServer.ReadFileContent(const AFilePath: string): string;
 begin
+  if FDocuments.TryGetValue(LowerCase(AFilePath), Result) then Exit;
   if FileExists(AFilePath) then
     Result := TFile.ReadAllText(AFilePath)
   else
@@ -539,14 +592,10 @@ begin
   // Extract query from standard LSP param
   Query := AParams.GetValue<string>('query', '');
   if Query = '' then
-    // Claude Code (as of 2026-03) sends {"query":""} for workspace/symbol.
-    // Instead of returning empty results silently, raise an error with guidance
-    // so the AI agent knows how to achieve the same result.
-    raise Exception.Create(
-      'workspaceSymbol requires a query but received empty string. ' +
-      'To search for a Pascal symbol by name, use: ' +
-      'delphi-lookup.exe "SymbolName" -n 5 ' +
-      '(or use goToDefinition/hover on a known position instead)');
+  begin
+    // Empty query means enumerate symbols, not a JSON-RPC error.
+    Exit;
+  end;
 
   // Perform hybrid search (reuses existing functionality!)
   Results := FQueryProcessor.PerformHybridSearch(Query, 50, nil, 0.3);

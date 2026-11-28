@@ -80,7 +80,7 @@ type
 implementation
 
 uses
-  System.IOUtils;
+  System.IOUtils, Winapi.Windows;
 
 { TLSPMessage }
 
@@ -95,8 +95,8 @@ class procedure TLSPProtocol.Initialize;
 begin
   // Use standard input/output streams
   // In Delphi console apps, we read from Input and write to Output
-  FInputStream := nil;  // We'll use ReadLn-based approach
-  FOutputStream := nil;
+  FInputStream := THandleStream.Create(GetStdHandle(STD_INPUT_HANDLE));
+  FOutputStream := THandleStream.Create(GetStdHandle(STD_OUTPUT_HANDLE));
   FLoggingEnabled := False;
 end;
 
@@ -104,10 +104,13 @@ class procedure TLSPProtocol.Finalize;
 begin
   if FLoggingEnabled then
     CloseFile(FLogFile);
+  FreeAndNil(FInputStream);
+  FreeAndNil(FOutputStream);
 end;
 
 class procedure TLSPProtocol.EnableLogging(const ALogFile: string);
 begin
+  if FLoggingEnabled then CloseFile(FLogFile);
   AssignFile(FLogFile, ALogFile);
   Rewrite(FLogFile);
   FLoggingEnabled := True;
@@ -126,7 +129,7 @@ end;
 class function TLSPProtocol.ReadHeaders: TStringList;
 var
   Line: string;
-  C: Char;
+  C: AnsiChar;
   LineBuilder: TStringBuilder;
 begin
   Result := TStringList.Create;
@@ -140,21 +143,19 @@ begin
       // Read until CR LF
       while True do
       begin
-        if EOF(Input) then
+        if FInputStream.Read(C, 1) <> 1 then
         begin
           Result.Free;
           Result := nil;
           Exit;
         end;
 
-        Read(Input, C);
 
         if C = #13 then  // CR
         begin
           // Expect LF next
-          if not EOF(Input) then
+          if FInputStream.Read(C, 1) = 1 then
           begin
-            Read(Input, C);
             if C = #10 then
               Break;  // Got CRLF, end of line
           end;
@@ -162,7 +163,7 @@ begin
         else if C = #10 then  // LF without CR (Unix style)
           Break
         else
-          LineBuilder.Append(C);
+          LineBuilder.Append(Char(C));
       end;
 
       Line := LineBuilder.ToString;
@@ -181,24 +182,18 @@ end;
 
 class function TLSPProtocol.ReadContent(ALength: Integer): string;
 var
-  I: Integer;
-  C: Char;
-  Builder: TStringBuilder;
+  Bytes: TBytes;
+  Offset, Count: Integer;
 begin
-  Builder := TStringBuilder.Create;
-  try
-    for I := 1 to ALength do
-    begin
-      if EOF(Input) then
-        Break;
-      Read(Input, C);
-      Builder.Append(C);
-    end;
-    Result := Builder.ToString;
-    Log('Content read (' + IntToStr(ALength) + ' bytes): ' + Copy(Result, 1, 200) + '...');
-  finally
-    Builder.Free;
+  SetLength(Bytes, ALength);
+  Offset := 0;
+  while Offset < ALength do
+  begin
+    Count := FInputStream.Read(Bytes[Offset], ALength - Offset);
+    if Count <= 0 then raise EReadError.Create('Truncated LSP content');
+    Inc(Offset, Count);
   end;
+  Result := TEncoding.UTF8.GetString(Bytes);
 end;
 
 class function TLSPProtocol.ReadMessage(out AMessage: TLSPMessage): Boolean;
@@ -209,9 +204,13 @@ var
   Content: string;
   JSON: TJSONObject;
   ColonPos, I: Integer;
+  NumericID: Int64;
+  Parsed: TJSONValue;
 begin
   Result := False;
-  AMessage.Params := nil;
+  AMessage := Default(TLSPMessage);
+  AMessage.ID := Null;
+  AMessage.IsNotification := True;
 
   // Read headers
   Headers := ReadHeaders;
@@ -234,7 +233,7 @@ begin
       end;
     end;
 
-    if ContentLength < 0 then
+    if (ContentLength < 0) or (ContentLength > 16 * 1024 * 1024) then
     begin
       Log('ERROR: No Content-Length header');
       Exit;
@@ -245,15 +244,21 @@ begin
 
   // Read content
   Content := ReadContent(ContentLength);
-  if Length(Content) < ContentLength then
-  begin
-    Log('ERROR: Incomplete content');
-    Exit;
-  end;
-
   // Parse JSON
   try
-    JSON := TJSONObject.ParseJSONValue(Content) as TJSONObject;
+    Parsed := TJSONObject.ParseJSONValue(Content);
+    if Parsed = nil then
+    begin
+      WriteError(Null, ecParseError, 'Invalid JSON');
+      Exit(True);
+    end;
+    if not (Parsed is TJSONObject) then
+    begin
+      Parsed.Free;
+      WriteError(Null, ecInvalidRequest, 'Expected JSON-RPC object');
+      Exit(True);
+    end;
+    JSON := TJSONObject(Parsed);
     if JSON = nil then
     begin
       Log('ERROR: Invalid JSON');
@@ -263,10 +268,16 @@ begin
     try
       AMessage.JSONRPC := JSON.GetValue<string>('jsonrpc', '2.0');
       AMessage.Method := JSON.GetValue<string>('method', '');
+      if (AMessage.JSONRPC <> '2.0') or (AMessage.Method = '') then
+      begin
+        WriteError(Null, ecInvalidRequest, 'Invalid JSON-RPC request');
+        AMessage.Method := '';
+        Exit(True);
+      end;
 
       // Get ID (can be number, string, or null/missing for notifications)
-      if JSON.TryGetValue<Integer>('id', I) then
-        AMessage.ID := I
+      if JSON.TryGetValue<Int64>('id', NumericID) then
+        AMessage.ID := NumericID
       else if JSON.TryGetValue<string>('id', Value) then
         AMessage.ID := Value
       else
@@ -289,26 +300,35 @@ begin
     on E: Exception do
     begin
       Log('ERROR parsing JSON: ' + E.Message);
-      Exit;
+      WriteError(Null, ecParseError, 'Invalid JSON');
+      Exit(True);
     end;
   end;
 end;
 
 class procedure TLSPProtocol.WriteMessage(AMessage: TJSONObject);
 var
-  Content: string;
+  Content, Bytes: TBytes;
   Header: string;
-  Output: string;
+  Offset, Count: Integer;
 begin
-  Content := AMessage.ToJSON;
-  Header := 'Content-Length: ' + IntToStr(Length(Content)) + #13#10 + #13#10;
-  Output := Header + Content;
-
-  Log('Sending: ' + Content);
-
-  // Write to stdout
-  Write(Output);
-  Flush(System.Output);
+  Content := TEncoding.UTF8.GetBytes(AMessage.ToJSON);
+  Header := 'Content-Length: ' + IntToStr(Length(Content)) + #13#10#13#10;
+  Bytes := TEncoding.ASCII.GetBytes(Header);
+  Offset := 0;
+  while Offset < Length(Bytes) do
+  begin
+    Count := FOutputStream.Write(Bytes[Offset], Length(Bytes) - Offset);
+    if Count <= 0 then raise EWriteError.Create('LSP header write failed');
+    Inc(Offset, Count);
+  end;
+  Offset := 0;
+  while Offset < Length(Content) do
+  begin
+    Count := FOutputStream.Write(Content[Offset], Length(Content) - Offset);
+    if Count <= 0 then raise EWriteError.Create('LSP content write failed');
+    Inc(Offset, Count);
+  end;
 end;
 
 class procedure TLSPProtocol.WriteResponse(const AID: Variant; AResult: TJSONValue);
@@ -321,8 +341,8 @@ begin
 
     if VarIsNull(AID) then
       Response.AddPair('id', TJSONNull.Create)
-    else if VarType(AID) = varInteger then
-      Response.AddPair('id', TJSONNumber.Create(Integer(AID)))
+    else if VarIsNumeric(AID) then
+      Response.AddPair('id', TJSONNumber.Create(Int64(AID)))
     else
       Response.AddPair('id', TJSONString.Create(VarToStr(AID)));
 
@@ -347,8 +367,8 @@ begin
 
     if VarIsNull(AID) then
       Response.AddPair('id', TJSONNull.Create)
-    else if VarType(AID) = varInteger then
-      Response.AddPair('id', TJSONNumber.Create(Integer(AID)))
+    else if VarIsNumeric(AID) then
+      Response.AddPair('id', TJSONNumber.Create(Int64(AID)))
     else
       Response.AddPair('id', TJSONString.Create(VarToStr(AID)));
 

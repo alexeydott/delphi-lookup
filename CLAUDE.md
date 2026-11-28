@@ -2,7 +2,7 @@
 
 This file provides guidance to AI coding agents working with delphi-lookup and Delphi/Pascal projects on this machine.
 
-Локальные инструкции по установке и использованию во всех Delphi-проектах: [AGENTS.md](AGENTS.md).
+Local installation and usage instructions for all Delphi projects: [AGENTS.md](AGENTS.md).
 
 ## Overview
 
