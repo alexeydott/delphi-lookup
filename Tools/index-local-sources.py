@@ -176,6 +176,77 @@ def prepare():
     print(json.dumps(summary, ensure_ascii=False, indent=2), flush=True)
     return roots, manifest
 
+def prune_excluded_paths(database, roots):
+    """Drop stale curated sources after moves, deletions or deduplication changes."""
+    allowed = {key(path) for root in roots for path in root['files']}
+    with closing(sqlite3.connect(database)) as connection:
+        tables = {r[0] for r in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        stale = [path for (path,) in connection.execute('SELECT DISTINCT file_path FROM symbols')
+                 if key(path) not in allowed and Path(path).suffix.lower() != '.inc'
+                 and any(key(path).startswith(key(root['path']) + os.sep) for root in roots)]
+        for path in stale:
+            if 'vec_embeddings' in tables:
+                connection.execute('DELETE FROM vec_embeddings WHERE rowid IN (SELECT id FROM symbols WHERE file_path=?)', (path,))
+            connection.execute('DELETE FROM symbols WHERE file_path=?', (path,))
+            for table in ('indexed_files', 'file_hashes'):
+                if table in tables:
+                    connection.execute(f'DELETE FROM {table} WHERE file_path=?', (path,))
+        connection.commit()
+    return stale
+
+
+def publish_working(roots, progress):
+    live_db = INSTALL / 'delphi_symbols.db'
+    working_db = STATE / 'working.db'
+    progress.pop('error', None)
+    prune_excluded_paths(working_db, roots)
+    fallback_files = add_file_fallbacks(working_db, roots)
+    with closing(sqlite3.connect(working_db)) as connection:
+        # Replacements/deletions in older indexes can leave stale FTS row IDs.
+        # Rebuild from the authoritative symbols table before publishing.
+        connection.execute("INSERT INTO symbols_fts(symbols_fts) VALUES ('rebuild')")
+        connection.commit()
+        connection.execute("INSERT INTO symbols_fts(symbols_fts,rank) VALUES ('integrity-check',1)")
+        connection.commit()
+        actual_paths = [r[0] for r in connection.execute('SELECT DISTINCT file_path FROM symbols')]
+        allowed = {key(path) for root in roots for path in root['files']}
+        batch_paths = {key(path) for path in actual_paths if any(
+            key(path).startswith(key(root['path']) + os.sep) for root in roots)}
+        included_dependencies = {path for path in batch_paths - allowed if Path(path).suffix.lower() == '.inc'}
+        unexpected = sorted(batch_paths - allowed - included_dependencies)
+        if unexpected:
+            raise RuntimeError(f'Excluded paths found in index: {unexpected[:10]}')
+        if allowed - batch_paths:
+            raise RuntimeError('Some selected source files are missing from the index')
+        fallback_files = [path for path in fallback_files if key(path) in allowed]
+        write_json(STATE / 'coverage.json', {
+            'selected_files': len(allowed), 'files_with_symbols': len(batch_paths & allowed),
+            'files_with_ast_symbols': len(batch_paths & allowed) - len(fallback_files),
+            'included_dependencies': sorted(included_dependencies),
+            'fallback_files': fallback_files,
+            'without_symbols': sorted(allowed - batch_paths),
+            'excluded_paths_in_index': unexpected,
+            'fts_integrity': 'ok',
+        })
+        result = connection.execute('PRAGMA quick_check').fetchone()[0]
+        if result != 'ok':
+            raise RuntimeError(f'Database quick_check: {result}')
+        connection.execute('PRAGMA wal_checkpoint(TRUNCATE)')
+        connection.execute('PRAGMA journal_mode=DELETE')
+    with closing(sqlite3.connect(live_db)) as connection:
+        connection.execute('PRAGMA wal_checkpoint(TRUNCATE)')
+        connection.execute('PRAGMA journal_mode=DELETE')
+    backup = STATE / ('before-local-' + time.strftime('%Y%m%d-%H%M%S') + '.db')
+    live_db.replace(backup)
+    try:
+        working_db.replace(live_db)
+    except BaseException:
+        backup.replace(live_db)
+        raise
+    progress['backup'] = str(backup)
+    progress['status'] = 'completed'
+    progress['finished'] = time.strftime('%Y-%m-%d %H:%M:%S')
+
 def run(roots, manifest, force=False):
     env = os.environ.copy()
     env['DELPHI_LOOKUP_FILE_LIST'] = str(manifest)
@@ -204,52 +275,7 @@ def run(roots, manifest, force=False):
             if result.returncode:
                 raise RuntimeError(f'Indexer exited {result.returncode}: {log}')
             progress['completed'].append({'path': root['path'], 'log': str(log)})
-        fallback_files = add_file_fallbacks(working_db, roots)
-        with closing(sqlite3.connect(working_db)) as connection:
-            # Replacements/deletions in older indexes can leave stale FTS row IDs.
-            # Rebuild from the authoritative symbols table before publishing.
-            connection.execute("INSERT INTO symbols_fts(symbols_fts) VALUES ('rebuild')")
-            connection.commit()
-            connection.execute("INSERT INTO symbols_fts(symbols_fts,rank) VALUES ('integrity-check',1)")
-            connection.commit()
-            actual_paths = [r[0] for r in connection.execute('SELECT DISTINCT file_path FROM symbols')]
-            allowed = {key(path) for root in roots for path in root['files']}
-            batch_paths = {key(path) for path in actual_paths if any(
-                key(path).startswith(key(root['path']) + os.sep) for root in roots)}
-            included_dependencies = {path for path in batch_paths - allowed if Path(path).suffix.lower() == '.inc'}
-            unexpected = sorted(batch_paths - allowed - included_dependencies)
-            if unexpected:
-                raise RuntimeError(f'Excluded paths found in index: {unexpected[:10]}')
-            if allowed - batch_paths:
-                raise RuntimeError('Some selected source files are missing from the index')
-            fallback_files = [path for path in fallback_files if key(path) in allowed]
-            write_json(STATE / 'coverage.json', {
-                'selected_files': len(allowed), 'files_with_symbols': len(batch_paths & allowed),
-                'files_with_ast_symbols': len(batch_paths & allowed) - len(fallback_files),
-                'included_dependencies': sorted(included_dependencies),
-                'fallback_files': fallback_files,
-                'without_symbols': sorted(allowed - batch_paths),
-                'excluded_paths_in_index': unexpected,
-                'fts_integrity': 'ok',
-            })
-            result = connection.execute('PRAGMA quick_check').fetchone()[0]
-            if result != 'ok':
-                raise RuntimeError(f'Database quick_check: {result}')
-            connection.execute('PRAGMA wal_checkpoint(TRUNCATE)')
-            connection.execute('PRAGMA journal_mode=DELETE')
-        with closing(sqlite3.connect(live_db)) as connection:
-            connection.execute('PRAGMA wal_checkpoint(TRUNCATE)')
-            connection.execute('PRAGMA journal_mode=DELETE')
-        backup = STATE / ('before-local-' + time.strftime('%Y%m%d-%H%M%S') + '.db')
-        live_db.replace(backup)
-        try:
-            working_db.replace(live_db)
-        except BaseException:
-            backup.replace(live_db)
-            raise
-        progress['backup'] = str(backup)
-        progress['status'] = 'completed'
-        progress['finished'] = time.strftime('%Y-%m-%d %H:%M:%S')
+        publish_working(roots, progress)
     except BaseException as error:
         progress['status'] = 'failed'
         progress['error'] = str(error)

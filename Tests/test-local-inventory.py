@@ -44,6 +44,29 @@ class InventoryTest(unittest.TestCase):
             c.execute("INSERT INTO symbols_fts(symbols_fts,rank) VALUES ('integrity-check',1)")
             c.close()
 
+    def test_prune_only_stale_curated_sources(self):
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            db = base / 'test.db'
+            root = base / 'project'
+            paths = [root / 'Keep.pas', root / 'Moved.pas', root / 'Include.inc', base / 'stdlib' / 'System.pas']
+            c = sqlite3.connect(db)
+            c.execute('CREATE TABLE symbols (id INTEGER PRIMARY KEY, file_path TEXT)')
+            c.execute('CREATE TABLE indexed_files (file_path TEXT)')
+            for path in paths:
+                c.execute('INSERT INTO symbols(file_path) VALUES (?)', (str(path),))
+                c.execute('INSERT INTO indexed_files VALUES (?)', (str(path),))
+            c.commit()
+            c.close()
+            roots = [{'path': str(root), 'files': [str(paths[0])]}]
+            self.assertEqual(index.prune_excluded_paths(db, roots), [str(paths[1])])
+            c = sqlite3.connect(db)
+            try:
+                self.assertEqual(c.execute('SELECT COUNT(*) FROM symbols').fetchone()[0], 3)
+                self.assertEqual(c.execute('SELECT COUNT(*) FROM indexed_files').fetchone()[0], 3)
+            finally:
+                c.close()
+
     def test_curated_sources(self):
         with tempfile.TemporaryDirectory() as temp:
             base = Path(temp)
