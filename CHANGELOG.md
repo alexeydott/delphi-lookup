@@ -76,6 +76,8 @@ All notable changes to delphi-lookup will be documented in this file.
 - Full hybrid indexing enumerates paths and streams source reads, releasing
   each parsed input after its chunks are buffered. Failed selected-source reads
   abort the update instead of silently indexing an incomplete scan.
+- Atomic progress/report publication retries brief Windows reader sharing
+  conflicts within a bounded delay while preserving the previous snapshot.
 - Reused parser instances clear comments before processing the next source.
 - Released parser range/marker scratch storage after completion or failure,
   streamed ordered source segments, removed Delphi UTF-16 identity offset maps

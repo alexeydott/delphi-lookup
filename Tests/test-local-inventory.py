@@ -16,6 +16,23 @@ spec.loader.exec_module(index)
 
 
 class InventoryTest(unittest.TestCase):
+    def test_report_publication_retries_transient_windows_readers(self):
+        with tempfile.TemporaryDirectory() as temp:
+            target = Path(temp) / 'progress.json'; target.write_text('{"old":true}')
+            replace = Path.replace
+            attempts = []
+            conflict = PermissionError('Temporary reader'); conflict.winerror = 32
+            def intermittent(path, destination):
+                attempts.append(path)
+                if len(attempts) < 3: raise conflict
+                return replace(path, destination)
+            with patch.object(Path, 'replace', intermittent), patch.object(index.time, 'sleep'):
+                index.write_json(target, {'status': 'completed'})
+            self.assertEqual(json.loads(target.read_text()), {'status': 'completed'})
+            with patch.object(Path, 'replace', side_effect=conflict), patch.object(index.time, 'sleep'):
+                with self.assertRaises(PermissionError): index.write_json(target, {'status': 'unpublished'})
+            self.assertEqual(json.loads(target.read_text()), {'status': 'completed'})
+
     def test_nested_and_duplicate_roots_are_collapsed_independent_of_order(self):
         with tempfile.TemporaryDirectory() as temp:
             base = Path(temp); source = base / 'source'; child = source / 'editor'; child.mkdir(parents=True)

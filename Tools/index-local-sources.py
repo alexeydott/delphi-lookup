@@ -33,7 +33,16 @@ def sha(path):
 def write_json(path, value):
     temp = path.with_suffix(path.suffix + '.tmp')
     temp.write_text(json.dumps(value, ensure_ascii=False, indent=2), encoding='utf-8')
-    temp.replace(path)
+    # Windows readers may briefly open reports without FILE_SHARE_DELETE.
+    # Preserve atomic old/new snapshots, with a bounded sharing-conflict retry.
+    for attempt in range(16):
+        try:
+            temp.replace(path)
+            break
+        except PermissionError as error:
+            if getattr(error, 'winerror', None) not in (5, 32, 33) or attempt == 15:
+                raise
+            time.sleep(0.025)
 
 def load_roots(config):
     """Read the complete source selection without executing configuration code."""
