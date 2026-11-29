@@ -2570,7 +2570,8 @@ const
   ///   8: native full-text file fallback with owner/hash lifecycle
   ///   9: strict native fragments and identifier/expression validation
   ///  10: contextual identifiers and empty typed record initializer recovery
-  INDEX_FORMAT = 10;
+  ///  11: ordinal variant tags, ordinary string aliases and strict includes
+  INDEX_FORMAT = 11;
 
 class procedure TDatabaseBuilder.MigrateIndexFormat(AConnection: TFDConnection);
 var

@@ -33,7 +33,17 @@ delphi-lookup.
 - Traverse scope graphs and symbol extraction iteratively, preserving lexical
   order and context without recursive stack exhaustion on long expressions.
 
-Index content format 10 invalidates older cached hashes for these content changes.
+- Preserve contextual `Reference` aliases and ordinary predefined string-alias
+  identifiers without weakening reserved-keyword validation.
+- Parse object instance `var` sections and `reintroduce` directives; retain inline
+  ordinal variant-record tag subtrees and declaration-name selections.
+- Consume the repaired FPC-host lexer, comparer, inlining and UTF-8 handling while
+  preserving the Delphi grammar/semantic boundary.
+- Require resolvable includes in the lookup include handler and expose per-attempt
+  recovery diagnostics plus an optional selected indexing context in ASTCoverage.
+  The core library's custom include-callback contract remains unchanged.
+
+Index content format 11 invalidates older cached hashes for these content changes.
 Native DelphiLSP remains responsible for compiler semantics; the index provides
 approximate navigation candidates and does not imply compatibility with every
 Pascal dialect.

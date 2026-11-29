@@ -209,9 +209,10 @@ source snapshots and context. Reindex saved changes to refresh the graph.
 Unsupported or unavailable graph dependencies use the existing flat fallback;
 native DelphiLSP remains the semantic authority. See docs/SCOPE-GRAPH.md.
 
-Index content format 10 invalidates older hashes for target-size conditionals,
+Index content format 11 invalidates older hashes for target-size conditionals,
 bounded recovery, complete owner replacement, distinct same-line declarations,
-owner-tracked full-text fallback files and strict native fragment recovery.
+owner-tracked full-text fallback files, strict native fragment recovery, repaired
+contextual type grammar and explicit missing-include validation.
 Names and line numbers are not declaration identities. Refresh existing databases
 after installing the updated indexer.
 
@@ -230,3 +231,11 @@ The profiler separates retained AST heap, builder state and sampled parse peaks.
 Use explicit source manifests with the selected IDE/project context for local
 workloads. Keep source paths, symbols, manifests, contexts and profiling results
 in private ignored artifacts or outside Git. See docs/MEMORY.md.
+
+Local AST diagnostics accept `--index-context` with the same resolved context
+snapshot as indexing. Inspect `originalError` and `attemptErrors`: recovery can
+reveal missing includes after the module-header error. Missing includes now fail
+that parse attempt explicitly; supported partial interfaces and full-text file
+fallbacks remain available. Keep detailed diagnostic reports ignored/local.
+A source compiler's replacement macros, modes and target symbols are not supplied
+by selecting the FPC host compiler used to build DelphiAST.

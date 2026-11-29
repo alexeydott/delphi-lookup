@@ -74,6 +74,22 @@ class ContextTests(unittest.TestCase):
         with closing(sqlite3.connect(self.db)) as conn:
             return {row[0] for row in conn.execute('SELECT name FROM symbols')}
 
+    def test_ast_diagnostics_apply_the_resolved_context(self):
+        context = self.context()
+        context_file = self.base / 'diagnostic-context.json'
+        context_file.write_text(context.serialized, encoding='utf-8')
+        manifest = self.base / 'diagnostic-files.txt'
+        manifest.write_text('\n'.join(map(str, self.files)) + '\n', encoding='utf-8')
+        report = self.base / 'diagnostics.jsonl'
+        run = subprocess.run([str(REPO / 'Tests' / 'ASTCoverage.exe'), str(manifest),
+            str(report), '--diagnostics', '--index-context', str(context_file)],
+            capture_output=True, timeout=60)
+        self.assertEqual(run.returncode, 0, (run.stdout + run.stderr).decode(errors='replace'))
+        rows = [json.loads(line) for line in report.read_text(encoding='utf-8-sig').splitlines()]
+        self.assertEqual(len(rows), len(self.files))
+        self.assertTrue(all(row['mode'] == 'full' and row['error'] == '' for row in rows))
+        self.assertTrue(all(row['contextFingerprint'] == context.fingerprint for row in rows))
+
     def test_native_fragments_keep_selected_context_and_include_ownership(self):
         fragment = self.root / 'Declarations.pas'
         fragment.write_text('{$I flags.inc}\n{$IFDEF PROJECT_FLAG}{$IFDEF FROM_SELECTED_INCLUDE}\n'

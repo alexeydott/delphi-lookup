@@ -1,4 +1,4 @@
-﻿# Parser memory and local profiling
+# Parser memory and local profiling
 
 The maintained DelphiAST parser uses a bounded pool per parsing run and releases
 range-tracking scratch data when a tree is complete. Managed strings and public
@@ -19,7 +19,7 @@ and commits. The default report directory is outside the checkout. Retaining zer
 trees per worker measures streaming disposal; larger values measure surviving ASTs.
 
 Public regressions use synthetic sources. Memory-only changes preserve the
-stored columns and MCP API 2.x. Current content format 10 invalidates older hashes
+stored columns and MCP API 2.x. Current content format 11 invalidates older hashes
 for parser, ownership and file-fallback corrections; memory optimizations alone do not require
 another content rebuild. Rebuild/install the utilities to use the updated parser.
 Native DelphiLSP remains a separate process whose compiler-model memory must be

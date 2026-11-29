@@ -1,4 +1,4 @@
-﻿# delphi-lookup - Fast Pascal Code Search for AI Agents
+# delphi-lookup - Fast Pascal Code Search for AI Agents
 
 [![License: MIT + Commons Clause](https://img.shields.io/badge/License-MIT%20%2B%20Commons%20Clause-yellow.svg)](LICENSE)
 [![Platform: Windows x64](https://img.shields.io/badge/Platform-Windows%20x64-blue.svg)]()
@@ -68,6 +68,21 @@ Implemented parser integrations and their provenance are listed in [UPSTREAM.md]
 
 ### 2026-11-29 — Fork updates
 
+
+- Repair contextual `Reference` type aliases, ordinary `AnsiString`/`UnicodeString`
+  identifier names, object instance `var` sections and `reintroduce` directives.
+  Inline ordinal variant-record tags retain their type subtree and name selection.
+- Report missing or invalid include names as source diagnostics. Missing includes
+  no longer silently disappear from an apparently complete AST; supported interface
+  recovery and full-text fallback remain available.
+- Add `--index-context` to local AST diagnostics and retain distinct errors from
+  recovery attempts, exposing missing fragment/include context without replacing
+  the original full-parse diagnostic.
+- Keep FPC-host builds compatible with newer comparer signatures, avoid an FPC
+  inliner failure, and preserve UTF-8 source/binary metadata on Windows. Compiling
+  the library with FPC does not make it a complete FPC-language parser.
+
+
 - Recover native declaration and statement fragments with physical UTF-16 ranges
   and project context; distinguish parsed fragments without indexable symbols.
 - Parse exported class methods and validate identifiers/missing operands while
@@ -76,7 +91,7 @@ Implemented parser integrations and their provenance are listed in [UPSTREAM.md]
   chains, preserving lexical order and include provenance.
 - Reject absent module headers before building fragment trees; release completed
   source markers and transfer typed constant subtrees without temporary deep copies.
-- Refresh older index hashes through content format 10. See [coverage diagnostics](docs/AST-COVERAGE.md).
+- Refresh older index hashes through content format 11. See [coverage diagnostics](docs/AST-COVERAGE.md).
 
 #### Performance and validation scale (anonymized)
 
@@ -90,9 +105,18 @@ Implemented parser integrations and their provenance are listed in [UPSTREAM.md]
   The complete audit has no process crashes, audit timeouts or internal
   stack/assertion diagnostics. This mixed corpus includes unsupported dialects,
   context-dependent fragments and invalid fixtures; see [coverage interpretation](docs/AST-COVERAGE.md).
-  Inputs yielding indexable AST declarations/references increased from **55,065
-  to 56,325** on the same selected corpus. This measures extraction coverage,
-  including recovered interfaces/fragments, rather than complete compiler parsing.
+  The latest audit yields indexable AST declarations/references for **52,025**
+  inputs. The previous, more permissive include policy yielded **56,325**:
+  **15** inputs now gain symbols, while **4,315** lose apparently complete or
+  recovered extraction because required includes cannot be resolved. This is an
+  explicit context diagnostic, not a claim that those files are invalid. Full-text
+  fallback retains them; complete extraction requires the real include context.
+  Of a separately reviewed **774** unresolved inputs, **14** now yield AST symbols
+  (**13** full parses and **1** interface recovery). The other **760** are classified
+  as dialect syntax, required context, negative fixtures or incomplete/foreign input.
+  Their isolated index retains **2,159** AST records and **760** full-text fallbacks;
+  database/FTS integrity and **30** identifier searches were verified. These are
+  extraction counts, not complete compiler or semantic compatibility claims.
 - An independent anonymous **100,000-element typed-constant** example reduced
   parser/extraction peak working set from approximately **135 MB to 89 MB (34%)**
   and sampled private bytes from **128 MB to 83 MB (36%)**, with comparable run

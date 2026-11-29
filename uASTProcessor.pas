@@ -122,6 +122,8 @@ type
     FLastParseMode: string;
     FLastFullParseError: string;
     FLastParseAttempts: Integer;
+    FLastAttemptErrors: TList<string>;
+    FCollectDiagnostics: Boolean;
     FFragmentMode: Boolean;
     FNativeStatementFragment: Boolean;
     FContext: TPasParserContext;
@@ -156,14 +158,17 @@ type
       const AOriginalContent: string = ''; AWin32: Boolean = False;
       AFragmentKind: TPasFragmentKind = pfNone): Boolean;
     function TrySourceFragments(const AContent, AFilePath: string; out AChunks: TCodeChunkList): Boolean;
+    function GetLastAttemptErrors: TArray<string>;
 
   public
-    constructor Create(AContext: TPasParserContext = nil);
+    // Recovery diagnostics are opt-in; normal indexing retains no attempt history.
+    constructor Create(AContext: TPasParserContext = nil; ACollectDiagnostics: Boolean = False);
     destructor Destroy; override;
     property LastParseError: string read FLastParseError;
     property LastParseMode: string read FLastParseMode;
     property LastFullParseError: string read FLastFullParseError;
     property LastParseAttempts: Integer read FLastParseAttempts;
+    property LastAttemptErrors: TArray<string> read GetLastAttemptErrors;
 
     // Process a single file, returns chunks for that file
     function ProcessSingleFile(AParsedFile: TParsedFile): TCodeChunkList;
@@ -319,6 +324,11 @@ begin
     for Directory in Directories do
     begin
       var Name := IncludeName.Replace('*', TPath.GetFileNameWithoutExtension(Parent));
+      // An unsupported include spelling must produce a source diagnostic,
+      // rather than an exception inside the Windows path helpers.
+      if not TPath.HasValidPathChars(Name, False) then
+        raise EIncludeError.Create('Invalid include filename: ' + IncludeName);
+      if (Directory <> '') and not TPath.HasValidPathChars(Directory, False) then Continue;
       var Candidate := ExpandFileName(TPath.Combine(Directory, Name));
       if not Assigned(FContext) and not TFile.Exists(Candidate) and (TPath.GetExtension(Candidate) = '') then
       begin
@@ -350,15 +360,18 @@ begin
       end;
       FileName := Candidate; Exit(True);
     end;
+    raise EIncludeError.Create('Include file not found: ' + IncludeName);
   finally Directories.Free; end;
 end;
 
 { TASTProcessor }
 
-constructor TASTProcessor.Create(AContext: TPasParserContext);
+constructor TASTProcessor.Create(AContext: TPasParserContext; ACollectDiagnostics: Boolean);
 begin
   inherited Create;
   FContext := AContext;
+  FCollectDiagnostics := ACollectDiagnostics;
+  FLastAttemptErrors := TList<string>.Create;
   FSourceTexts := TDictionary<string,string>.Create;
   FMethodDeclarations := TDictionary<string, TCodeChunk>.Create;
   FSourceLines := TStringList.Create;
@@ -367,11 +380,17 @@ end;
 
 destructor TASTProcessor.Destroy;
 begin
+  FLastAttemptErrors.Free;
   FSourceTexts.Free;
   FSourceLines.Free;
   FIncludedSources.Free;
   FMethodDeclarations.Free;
   inherited Destroy;
+end;
+
+function TASTProcessor.GetLastAttemptErrors: TArray<string>;
+begin
+  Result := FLastAttemptErrors.ToArray;
 end;
 
 function TASTProcessor.GetNodeName(Node: TSyntaxNode): string;
@@ -1036,6 +1055,8 @@ begin
             FLastParseError := Format('%s:%d:%d: %s',
               [EParserException(E).FileName, EParserException(E).Line,
                EParserException(E).Col, E.Message]);
+          if FCollectDiagnostics and not FLastAttemptErrors.Contains(FLastParseError) then
+            FLastAttemptErrors.Add(FLastParseError);
         end;
       end;
     finally
@@ -1199,6 +1220,7 @@ begin
   FLastParseError := '';
   FLastFullParseError := '';
   FLastParseAttempts := 0;
+  FLastAttemptErrors.Clear;
   FLastParseMode := 'failed';
   FIncludedSources.Clear;
   FSourceTexts.Clear;

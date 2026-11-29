@@ -16,6 +16,24 @@ ignored local directory. Report streaming permits readers while retaining one
 writer. `characters` counts the decoded input's UTF-16 code units; it is not a
 disk-byte or expanded-include size.
 
+When a resolved project context is available, use the same validated context
+snapshot as the indexer:
+
+```powershell
+& .\Tests\ASTCoverage.exe 'C:\Private\source-files.txt' 'C:\Private\ast-diagnostics.jsonl' --diagnostics --index-context 'C:\Private\index-context.json'
+```
+
+`contextFingerprint` identifies that selected snapshot. `originalError` retains
+the first full-parse failure; `attemptErrors` retains distinct errors from recovery
+attempts, reset for each input. For example, a standalone fragment can first fail
+its module-header check and later reveal a missing include. Diagnostics from a
+failed alternate attempt do not invalidate a successful selected parse.
+
+The lookup include handler rejects unresolved includes and invalid Windows
+include spellings with source diagnostics. It never supplies empty content for
+an absent required include. A failed implementation can still retain a supported
+interface, and full-text fallback preserves inputs without AST symbols.
+
 ## Interpreting outcomes
 
 - `full`: a complete module parsed under the chosen context. Programs, libraries
@@ -56,3 +74,18 @@ Confirm parser defects with an independent anonymous reduced example and the
 selected compiler when applicable. Preserve strict rejection of malformed input,
 valid empty statements, lexical traversal order and source provenance. Keep the
 original source corpus, individual failures and comparison reports private.
+
+## Source compiler context and dialects
+
+For non-Delphi inputs, inspect the actual compiler version, language mode and
+mode switches, exclusive CPU/OS target symbols, project/harness options, include
+owners/search paths and generated dependencies. Replacement macros, numeric
+preprocessor values, compiler include substitutions and layout-dependent
+conditions require their own semantics; Boolean defines do not implement them.
+Do not recursively choose a same-named include from an unrelated platform.
+
+Building DelphiAST with FPC is supported separately from parsing every FPC
+extension. Use an independent compiler to check reduced examples and distinguish
+syntax rejection from missing units, unsupported targets and semantic errors.
+Keep expected-failure fixtures and incomplete templates in those categories;
+never relax Delphi grammar merely to increase coverage counts.

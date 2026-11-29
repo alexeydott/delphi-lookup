@@ -1,8 +1,26 @@
-﻿# Changelog
+# Changelog
 
 All notable changes to delphi-lookup will be documented in this file.
 
 ## 2026-11-29 — Fork updates
+
+- Fix contextual `Reference` type aliases, predefined string aliases used as ordinary
+  identifiers, object instance `var` sections and object `reintroduce` directives.
+- Preserve inline ordinal variant-record discriminator types and name selections.
+- Diagnose missing/invalid includes instead of silently omitting them; retain
+  supported partial interfaces and full-text fallback when context is incomplete.
+- Add selected-context AST diagnostics and distinct recovery-attempt errors so
+  a fragment's missing include is visible even when its first error is a module header.
+- Restore FPC-host compatibility with newer comparer signatures, avoid an inliner
+  compiler failure and preserve UTF-8 source/binary metadata on Windows.
+- Review 774 unresolved anonymous inputs: 14 now yield AST symbols (13 full parses,
+  one interface recovery); the remaining 760 have explicit context/dialect/input
+  classifications. Their isolated index contains 2,159 AST records and 760 file
+  fallbacks, with matching owner counts, SQLite/FTS integrity and 30 verified searches.
+- Repeat the 72,304-input, approximately 1.95 GB audit: 52,025 inputs yield AST
+  symbols. Against the earlier permissive-include baseline, 15 gain extraction
+  and 4,315 require unresolved includes rather than silently skipping them.
+  Coverage includes partial recovery and does not imply semantic compatibility.
 
 - Preserve full implementation coverage for contextual `sealed` names and typed
   empty record initializers without accepting empty untyped/grouped expressions.
@@ -10,7 +28,8 @@ All notable changes to delphi-lookup will be documented in this file.
   AST nodes, declaration names and physical ranges for navigation.
 - Expand anonymized validation to 72,304 unique Pascal inputs (approximately
   1.95 GB raw source); retain only aggregate evidence in published documentation.
-- Increase inputs with indexable AST declarations/references from 55,065 to 56,325
+- In the earlier phase, before strict include validation, increase inputs with
+  indexable AST declarations/references from 55,065 to 56,325
   on the selected mixed corpus, preserving explicit diagnostics/full-text fallback
   for symbol-free fragments, unsupported syntax and missing context.
 - Reduce parser/extraction memory in a separate anonymous 100,000-element typed
@@ -31,7 +50,7 @@ All notable changes to delphi-lookup will be documented in this file.
 - Preserve native statement-fragment assignment references and physical UTF-16
   name selections without treating them as declarations or using synthetic ranges.
 - Reject invalid identifiers and missing expression operands with syntax diagnostics
-  instead of internal AST stack errors. Content format 10 refreshes older hashes.
+  instead of internal AST stack errors. Content format 11 refreshes older hashes.
 - Diagnose malformed character-code prefixes, empty grouped expressions and
   invalid expression arity; release rejected temporary expression clones.
 - Add compact per-file AST diagnostics and explicit context probes to the local

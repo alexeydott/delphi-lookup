@@ -7,6 +7,7 @@ uses
   System.Generics.Collections, DelphiAST, DelphiAST.Classes, DelphiAST.Consts,
   SimpleParser.Lexer.Types, DelphiAST.Source,
   uASTProcessor in '..\uASTProcessor.pas',
+  uIndexContext in '..\uIndexContext.pas',
   uDatabaseBuilder in '..\uDatabaseBuilder.pas',
   uIndexerEmbeddings.Ollama in '..\uIndexerEmbeddings.Ollama.pas',
   uFolderScanner in '..\uFolderScanner.pas',
@@ -26,15 +27,18 @@ begin
   except Stream.Free; raise; end;
 end;
 
-procedure AuditDiagnostics(const Manifest, OutputFile: string);
+procedure AuditDiagnostics(const Manifest, OutputFile, ContextFile: string);
 var Files: TStringList; Processor: TASTProcessor; Parsed: TParsedFile;
   Chunks: TCodeChunkList; Writer: TStreamWriter; Entry: TJSONObject;
-  Path: string; Clock: TStopwatch;
+  Path: string; Clock: TStopwatch; Context: TIndexContext; Errors: TJSONArray;
 begin
-  Files := TStringList.Create;
-  Processor := TASTProcessor.Create;
-  Writer := OpenDiagnosticReport(OutputFile);
+  Context:=nil;
+  Files:=nil; Processor:=nil; Writer:=nil;
   try
+    if ContextFile<>'' then Context:=TIndexContext.Load(ContextFile);
+    Files := TStringList.Create;
+    Processor := TASTProcessor.Create(Context, True);
+    Writer := OpenDiagnosticReport(OutputFile);
     Writer.AutoFlush := True;
     Files.LoadFromFile(Manifest, TEncoding.UTF8);
     for Path in Files do
@@ -52,12 +56,16 @@ begin
           Entry.AddPair('attempts', TJSONNumber.Create(Processor.LastParseAttempts));
           Entry.AddPair('error', Processor.LastParseError);
           Entry.AddPair('originalError', Processor.LastFullParseError);
+          Errors:=TJSONArray.Create;
+          Entry.AddPair('attemptErrors',Errors);
+          for var Error in Processor.LastAttemptErrors do Errors.Add(Error);
+          if Assigned(Context) then Entry.AddPair('contextFingerprint',Context.Fingerprint);
           Entry.AddPair('seconds', TJSONNumber.Create(Clock.ElapsedTicks / TStopwatch.Frequency));
           Writer.WriteLine(Entry.ToJSON);
         finally Chunks.Free; end;
       finally Parsed.Free; Entry.Free; end;
     end;
-  finally Writer.Free; Processor.Free; Files.Free; end;
+  finally Writer.Free; Processor.Free; Files.Free; Context.Free; end;
 end;
 
 procedure AuditVariants(const Manifest, OutputFile: string);
@@ -271,7 +279,13 @@ begin
   if ParamStr(3)='--variants' then
   begin AuditVariants(ParamStr(1),ParamStr(2)); Exit; end;
   if ParamStr(3)='--diagnostics' then
-  begin AuditDiagnostics(ParamStr(1),ParamStr(2)); Exit; end;
+  begin
+    if ParamCount=3 then AuditDiagnostics(ParamStr(1),ParamStr(2),'')
+    else if (ParamCount=5) and (ParamStr(4)='--index-context') then
+      AuditDiagnostics(ParamStr(1),ParamStr(2),ParamStr(5))
+    else raise EArgumentException.Create('Usage: ASTCoverage manifest report --diagnostics [--index-context context.json]');
+    Exit;
+  end;
   if ParamStr(3)='--chunk-transfer' then
   begin AuditChunkTransfer(ParamStr(2)); Exit; end;
   if ParamStr(3)='--scan-paths' then

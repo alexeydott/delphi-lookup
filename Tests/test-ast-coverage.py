@@ -58,6 +58,16 @@ class ASTCoverageTest(unittest.TestCase):
                 'var Value:TExample; Sealed:Integer; begin Value.Sealed:=True; Sealed:=1; end; end.',
             'EmptyRecord.pas': 'unit EmptyRecord; interface type TEmpty=record end; '
                 'const Value:TEmpty=(); implementation end.',
+            'ContextTypes.pas': 'unit ContextTypes; interface type Reference=LongInt; '
+                'TAlias=type Reference; TExample=object var Value:Integer; end; '
+                'TVariant=record case Kind:(First,Second) of First:(Data:Integer); end; '
+                'procedure Apply(AnsiString,UnicodeString:Integer); '
+                'implementation procedure Apply(AnsiString,UnicodeString:Integer); begin end; end.',
+            'MissingInclude.pas': 'unit MissingInclude; interface {$I absent.inc} '
+                'const Value=1; implementation end.',
+            'InvalidInclude.pas': 'unit InvalidInclude; interface {$I <unsupported.inc>} implementation end.',
+            'MissingBodyInclude.pas': 'unit MissingBodyInclude; interface type TPublic=class end; '
+                'implementation {$I absent.inc} end.',
             'FMX.Prepared.pas': "unit FMX.Prepared; interface const PreparedWide = 'τ 😀'; implementation end.",
         }
         for name, text in sources.items():
@@ -217,6 +227,38 @@ class ASTCoverageTest(unittest.TestCase):
         self.assertEqual(row['full_mode'], 'full')
         self.assertEqual(set(self.symbols('EmptyRecord.pas')), {'EmptyRecord', 'TEmpty', 'Value'})
         self.assertTrue(self.symbols('EmptyRecord.pas')['Value']['selectionSpan'])
+
+    def test_contextual_types_and_object_var_sections_retain_full_ast(self):
+        self.assertEqual(self.rows['ContextTypes.pas']['full_mode'], 'full')
+        self.assertTrue({'Reference', 'TAlias', 'TExample', 'TVariant'}.issubset(self.symbols('ContextTypes.pas')))
+
+    def test_missing_and_invalid_includes_are_source_diagnostics(self):
+        for filename, diagnostic in (('MissingInclude.pas', 'Include file not found'),
+                                     ('InvalidInclude.pas', 'Invalid include filename')):
+            row = self.rows[filename]
+            self.assertEqual(row['full_mode'], 'failed')
+            self.assertIn(diagnostic, row['full_original_error'])
+            self.assertNotIn('EInOutArgumentException', row['full_original_error'])
+            self.assertEqual(row['full_count'], 0)
+        row = self.rows['MissingBodyInclude.pas']
+        self.assertEqual(row['full_mode'], 'interface')
+        self.assertIn('Include file not found', row['full_original_error'])
+        self.assertIn('TPublic', self.symbols('MissingBodyInclude.pas'))
+
+    def test_diagnostics_retain_fragment_context_errors_and_reset_per_file(self):
+        fragment = self.root / 'NeedsOwner.inc'
+        fragment.write_text('type TIncluded=class end; {$I NotGenerated.inc}', encoding='utf-8')
+        manifest = self.root / 'context-files.txt'
+        manifest.write_text(f'{fragment}\n{self.root / "Resources.pas"}\n', encoding='utf-8')
+        report = self.root / 'context-diagnostics.jsonl'
+        result = subprocess.run([str(Path(__file__).with_name('ASTCoverage.exe')),
+            str(manifest), str(report), '--diagnostics'], capture_output=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stdout.decode(errors='replace'))
+        fragment_row, valid_row = map(json.loads, report.read_text(encoding='utf-8-sig').splitlines())
+        self.assertIn('Expected unit', fragment_row['originalError'])
+        self.assertTrue(any('Include file not found: NotGenerated.inc' in error
+                            for error in fragment_row['attemptErrors']))
+        self.assertEqual(valid_row['attemptErrors'], [])
 
     def test_object_members_and_writable_casts_retain_implementation(self):
         for filename in ('ObjectMembers.pas', 'StringCasts.pas', 'ContextualSealed.pas'):
