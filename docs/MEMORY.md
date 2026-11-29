@@ -31,6 +31,11 @@ source input at a time. Parser snapshots, includes, the current AST/chunk buffer
 and SQLite caches still contribute to the peak; one large unit can exceed the
 configured checkpoint size. Source reads that fail abort the run explicitly.
 
+Symbol and FTS insert commands belong to the writer connection and reuse their
+prepared statements. Variable JSON payloads use Unicode memo parameters; generated
+IDs are obtained before scope-file writes. Checkpoints close their result sets
+before the next transaction. This command reuse is independent of AST string pools.
+
 Legacy indexing retains all source inputs. Incremental parallel parsing retains
 the changed input set and worker trees; use the streaming full path for bulk
 refreshes when input retention is the limiting factor.

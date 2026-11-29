@@ -1,7 +1,10 @@
 """Real parser regression tests; ASTCoverage.exe must be built first."""
 import json
+from contextlib import closing
 from pathlib import Path
 import subprocess
+import sqlite3
+import shutil
 import tempfile
 import unittest
 
@@ -32,6 +35,7 @@ class ASTCoverageTest(unittest.TestCase):
             'GuardedIncludes.pas': 'unit GuardedIncludes; interface {$I RepeatedLeaf.inc}{$I RepeatedLeaf.inc} implementation end.',
             'RoutineFragments.pas': 'function Compute: Integer;\nvar Value: Integer;\nbegin Value := 3; Result := Value; end;\n'
                 'procedure Reset;\nbegin end;',
+            'FMX.Prepared.pas': "unit FMX.Prepared; interface const PreparedWide = 'τ 😀'; implementation end.",
         }
         for name, text in sources.items():
             (cls.root / name).write_text(text, encoding='utf-8')
@@ -129,6 +133,21 @@ class ASTCoverageTest(unittest.TestCase):
         self.assertEqual(len(counts), 2)
         self.assertGreater(counts[0], 0)
         self.assertEqual(counts[0], counts[1])
+
+    def test_prepared_writer_commits_and_keeps_fts_row_ids_and_unicode(self):
+        report = self.root / 'write-batches.json'
+        executable = self.root / 'ASTCoverage.exe'
+        shutil.copy2(Path(__file__).with_name('ASTCoverage.exe'), executable)
+        shutil.copy2(Path(__file__).resolve().parents[1] / 'bin' / 'sqlite3.dll', self.root / 'sqlite3.dll')
+        result = subprocess.run([str(executable),
+            str(self.root / 'files.txt'), str(report), '--write-batches'], capture_output=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stdout.decode(errors='replace'))
+        with closing(sqlite3.connect(report.with_suffix('.db'))) as conn:
+            self.assertEqual(conn.execute('SELECT COUNT(*) FROM symbols').fetchone()[0],
+                             json.loads(report.read_text(encoding='utf-8-sig')))
+            self.assertIn('τ 😀', conn.execute("SELECT content FROM symbols WHERE name='PreparedWide'").fetchone()[0])
+            self.assertTrue(conn.execute("SELECT scope_graph FROM symbols WHERE name='FMX.Prepared'").fetchone()[0])
+            conn.execute("INSERT INTO symbols_fts(symbols_fts,rank) VALUES ('integrity-check',1)")
 
 
 if __name__ == '__main__':

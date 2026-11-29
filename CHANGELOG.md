@@ -81,6 +81,9 @@ All notable changes to delphi-lookup will be documented in this file.
 - Removed lossy name/line uniqueness so same-line overloads, implementations and
   locals retain separate row identities and source selections. Format 7 refreshes
   older content; both binary and case-insensitive name lookups remain indexed.
+- Reused prepared symbol/FTS commands and driver-generated row IDs, with stable
+  Unicode parameter types. WAL checkpoint result sets are explicitly closed so
+  consecutive batches can commit without intervening metadata queries.
 - Reused parser instances clear comments before processing the next source.
 - Released parser range/marker scratch storage after completion or failure,
   streamed ordered source segments, removed Delphi UTF-16 identity offset maps

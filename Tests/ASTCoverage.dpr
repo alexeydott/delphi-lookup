@@ -6,8 +6,37 @@ uses
   System.SysUtils, System.Classes, System.JSON, System.IOUtils,
   DelphiAST.Source,
   uASTProcessor in '..\uASTProcessor.pas',
+  uDatabaseBuilder in '..\uDatabaseBuilder.pas',
+  uIndexerEmbeddings.Ollama in '..\uIndexerEmbeddings.Ollama.pas',
   uFolderScanner in '..\uFolderScanner.pas',
   uIndexFileFilter in '..\uIndexFileFilter.pas';
+
+procedure AuditWriterBatches(const Manifest, OutputFile: string);
+var Files: TStringList; Processor: TASTProcessor; Builder: TDatabaseBuilder;
+  Parsed: TParsedFile; Chunks: TCodeChunkList; Embeddings: TEmbeddingList;
+  Count: Integer; Path: string;
+begin
+  Files := TStringList.Create; Processor := TASTProcessor.Create;
+  Builder := TDatabaseBuilder.Create; Embeddings := TEmbeddingList.Create;
+  try
+    Files.LoadFromFile(Manifest,TEncoding.UTF8); Count:=0;
+    Builder.InitializeForHybrid(ChangeFileExt(OutputFile,'.db'),'','',0,'code','user','','');
+    for var I:=Files.Count-1 downto 0 do
+    begin
+      Path:=Files[I]; Parsed:=TParsedFile.Create(Path,ReadSourceFile(Path));
+      try
+        Chunks:=Processor.ProcessSingleFile(Parsed);
+        try
+          Inc(Count,Chunks.Count); Builder.InsertChunkBatch(Chunks,Embeddings);
+          // Exercise consecutive commits without a file-hash query resetting
+          // the control command between prepared symbol/FTS writes.
+          Builder.CommitAndContinue;
+        finally Chunks.Free; end;
+      finally Parsed.Free; end;
+    end;
+    TFile.WriteAllText(OutputFile,IntToStr(Count),TEncoding.UTF8);
+  finally Embeddings.Free; Builder.Free; Processor.Free; Files.Free; end;
+end;
 
 procedure AuditBatch(const Manifest, OutputFile: string);
 var Files, ParsedFiles: TStringList; Processor: TASTProcessor;
@@ -46,6 +75,8 @@ var
   Path, Content, Mode: string;
   I, J, K: Integer;
 begin
+  if ParamStr(3)='--write-batches' then
+  begin AuditWriterBatches(ParamStr(1),ParamStr(2)); Exit; end;
   if ParamStr(3)='--batch' then
   begin AuditBatch(ParamStr(1),ParamStr(2)); Exit; end;
   Report := TJSONArray.Create;

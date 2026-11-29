@@ -94,6 +94,8 @@ released range-tracking scratch data and independent AST/clone lifetimes.
   their state before the processor is destroyed.
 - Full hybrid indexing reads and releases one source file at a time, avoiding
   workspace-wide decoded-text retention and repeated path-to-object searches.
+- Symbol and FTS writes reuse prepared commands per writer connection. Generated
+  IDs are obtained before dependent writes, and checkpoint result sets are closed.
 - Manifest-backed scans prune unselected directories and skip directory links.
   Source roots are loaded from private configuration instead of bundled paths.
 - Conditional `SizeOf` expressions use built-in type sizes for the selected

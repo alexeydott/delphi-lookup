@@ -97,6 +97,8 @@ type
   private
     FConnection: TFDConnection;
     FQuery: TFDQuery;
+    FSymbolQuery: TFDQuery;
+    FFTSQuery: TFDQuery;
     FEmbeddingDimensions: Integer;
     FOllamaURL: string;
     FOllamaModel: string;
@@ -419,6 +421,10 @@ begin
   FConnection := TFDConnection.Create(nil);
   FQuery := TFDQuery.Create(nil);
   FQuery.Connection := FConnection;
+  FSymbolQuery := TFDQuery.Create(nil);
+  FSymbolQuery.Connection := FConnection;
+  FFTSQuery := TFDQuery.Create(nil);
+  FFTSQuery.Connection := FConnection;
 end;
 
 destructor TDatabaseBuilder.Destroy;
@@ -426,6 +432,8 @@ begin
   if Assigned(FFrameworkDetector) then
     FFrameworkDetector.Free;
   FQuery.Free;
+  FSymbolQuery.Free;
+  FFTSQuery.Free;
   FConnection.Free;
   inherited Destroy;
 end;
@@ -1180,16 +1188,17 @@ begin
     Exit;
 
   try
-    FQuery.SQL.Text := '''
+    if FFTSQuery.SQL.Count = 0 then
+    FFTSQuery.SQL.Text := '''
       INSERT INTO symbols_fts(rowid, name, full_name, content, comments)
       VALUES (:rowid, :name, :full_name, :content, :comments)
     ''';
-    FQuery.ParamByName('rowid').AsInteger := ASymbolID;
-    FQuery.ParamByName('name').AsWideString := AName;
-    FQuery.ParamByName('full_name').AsWideString := AFullName;
-    FQuery.ParamByName('content').AsWideMemo := AContent;
-    FQuery.ParamByName('comments').AsWideMemo := AComments;
-    FQuery.ExecSQL;
+    FFTSQuery.ParamByName('rowid').AsInteger := ASymbolID;
+    FFTSQuery.ParamByName('name').AsWideString := AName;
+    FFTSQuery.ParamByName('full_name').AsWideString := AFullName;
+    FFTSQuery.ParamByName('content').AsWideMemo := AContent;
+    FFTSQuery.ParamByName('comments').AsWideMemo := AComments;
+    FFTSQuery.ExecSQL;
   except
     // FTS5 might not be available - ignore errors
   end;
@@ -1436,7 +1445,8 @@ begin
     end;
 
     // Insert symbol
-    FQuery.SQL.Text := '''
+    if FSymbolQuery.SQL.Count = 0 then
+    FSymbolQuery.SQL.Text := '''
       INSERT INTO symbols (
         name, full_name, type, file_path, content, enriched_text,
         spanish_terms, domain_tags, comments,
@@ -1452,51 +1462,48 @@ begin
       )
     ''';
 
-    FQuery.ParamByName('name').AsWideString := AChunk.Name;
-    FQuery.ParamByName('full_name').AsWideString := AChunk.FullName;
-    FQuery.ParamByName('type').AsWideString := ChunkTypeStr;
-    FQuery.ParamByName('file_path').AsWideString := AChunk.FileName;
-    FQuery.ParamByName('content').AsWideString := FTSContent;  // Use signature for implementations
-    FQuery.ParamByName('enriched_text').AsWideString := AChunk.EnrichedText;
-    FQuery.ParamByName('spanish_terms').AsWideString := AChunk.SpanishTerms;
-    FQuery.ParamByName('domain_tags').AsWideString := AChunk.DomainTags;
-    FQuery.ParamByName('comments').AsWideString := AChunk.Comments;
-    FQuery.ParamByName('parent_class').AsWideString := AChunk.ParentClass;
-    FQuery.ParamByName('implemented_interfaces').AsWideString := AChunk.ImplementedInterfaces.CommaText;
-    FQuery.ParamByName('visibility').AsWideString := AChunk.Visibility;
-    FQuery.ParamByName('start_line').AsInteger := AChunk.StartLine;
-    FQuery.ParamByName('end_line').AsInteger := AChunk.EndLine;
-    FQuery.ParamByName('scope_graph').AsWideString := AChunk.ScopeGraphJSON;
-    FQuery.ParamByName('source_spans').AsWideString := AChunk.SourceSpansJSON;
-    FQuery.ParamByName('selection_span').AsWideString := AChunk.SelectionSpanJSON;
-    if AChunk.OwnerFileName<>'' then FQuery.ParamByName('owner_file_path').AsWideString:=AChunk.OwnerFileName
-    else FQuery.ParamByName('owner_file_path').AsWideString:=AChunk.FileName;
-    FQuery.ParamByName('content_type').AsWideString := FContentType;
-    FQuery.ParamByName('source_category').AsWideString := FSourceCategory;
+    FSymbolQuery.ParamByName('name').AsWideString := AChunk.Name;
+    FSymbolQuery.ParamByName('full_name').AsWideString := AChunk.FullName;
+    FSymbolQuery.ParamByName('type').AsWideString := ChunkTypeStr;
+    FSymbolQuery.ParamByName('file_path').AsWideString := AChunk.FileName;
+    FSymbolQuery.ParamByName('content').AsWideString := FTSContent;  // Use signature for implementations
+    FSymbolQuery.ParamByName('enriched_text').AsWideString := AChunk.EnrichedText;
+    FSymbolQuery.ParamByName('spanish_terms').AsWideString := AChunk.SpanishTerms;
+    FSymbolQuery.ParamByName('domain_tags').AsWideString := AChunk.DomainTags;
+    FSymbolQuery.ParamByName('comments').AsWideString := AChunk.Comments;
+    FSymbolQuery.ParamByName('parent_class').AsWideString := AChunk.ParentClass;
+    FSymbolQuery.ParamByName('implemented_interfaces').AsWideString := AChunk.ImplementedInterfaces.CommaText;
+    FSymbolQuery.ParamByName('visibility').AsWideString := AChunk.Visibility;
+    FSymbolQuery.ParamByName('start_line').AsInteger := AChunk.StartLine;
+    FSymbolQuery.ParamByName('end_line').AsInteger := AChunk.EndLine;
+    FSymbolQuery.ParamByName('scope_graph').AsWideMemo := AChunk.ScopeGraphJSON;
+    FSymbolQuery.ParamByName('source_spans').AsWideMemo := AChunk.SourceSpansJSON;
+    FSymbolQuery.ParamByName('selection_span').AsWideMemo := AChunk.SelectionSpanJSON;
+    if AChunk.OwnerFileName<>'' then FSymbolQuery.ParamByName('owner_file_path').AsWideString:=AChunk.OwnerFileName
+    else FSymbolQuery.ParamByName('owner_file_path').AsWideString:=AChunk.FileName;
+    FSymbolQuery.ParamByName('content_type').AsWideString := FContentType;
+    FSymbolQuery.ParamByName('source_category').AsWideString := FSourceCategory;
 
     // Set framework (can be empty string for non-framework code)
     // FireDAC requires DataType before Clear for nullable parameters
     if Framework <> '' then
-      FQuery.ParamByName('framework').AsWideString := Framework
+      FSymbolQuery.ParamByName('framework').AsWideString := Framework
     else
     begin
-      FQuery.ParamByName('framework').DataType := ftString;
-      FQuery.ParamByName('framework').Clear;
+      FSymbolQuery.ParamByName('framework').DataType := ftWideString;
+      FSymbolQuery.ParamByName('framework').Clear;
     end;
 
     // Set declaration flag
-    FQuery.ParamByName('is_declaration').AsInteger := Ord(AChunk.IsDeclaration);
+    FSymbolQuery.ParamByName('is_declaration').AsInteger := Ord(AChunk.IsDeclaration);
 
     // Set content hash for cache validation
-    FQuery.ParamByName('content_hash').AsWideString := ContentHash;
+    FSymbolQuery.ParamByName('content_hash').AsWideString := ContentHash;
 
-    FQuery.ExecSQL;
+    FSymbolQuery.ExecSQL;
 
     // Get the symbol ID
-    FQuery.SQL.Text := 'SELECT last_insert_rowid() as id';
-    FQuery.Open;
-    SymbolID := FQuery.FieldByName('id').AsInteger;
-    FQuery.Close;
+    SymbolID := FConnection.GetLastAutoGenValue('');
 
     StoreScopeFiles(AChunk.OwnerFileName,AChunk.ScopeGraphJSON);
 
@@ -2817,7 +2824,8 @@ begin
 
   // Checkpoint WAL to keep file size manageable
   FQuery.SQL.Text := 'PRAGMA wal_checkpoint(PASSIVE)';
-  FQuery.ExecSQL;
+  FQuery.Open;
+  FQuery.Close;
 
   // Start new transaction
   FConnection.StartTransaction;
@@ -2868,7 +2876,8 @@ begin
 
   // Final WAL checkpoint
   FQuery.SQL.Text := 'PRAGMA wal_checkpoint(TRUNCATE)';
-  FQuery.ExecSQL;
+  FQuery.Open;
+  FQuery.Close;
 
   WriteLn(Format('  Folder finalized: %d files, %d chunks', [AFilesCount, AChunksCount]));
 end;
@@ -2965,10 +2974,7 @@ begin
       FQuery.ExecSQL;
 
       // Get the symbol ID
-      FQuery.SQL.Text := 'SELECT last_insert_rowid() as id';
-      FQuery.Open;
-      SymbolID := FQuery.FieldByName('id').AsInteger;
-      FQuery.Close;
+      SymbolID := FConnection.GetLastAutoGenValue('');
 
       StoreScopeFiles(Symbol.OwnerFileName,Symbol.ScopeGraphJSON);
 
