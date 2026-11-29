@@ -246,7 +246,9 @@ class Server:
         if 'position' in params:
             name = identifier(self.text(path), params['position'])
             if name:
-                candidates = await asyncio.to_thread(self.indexes.search, name, 'all', 3, True)
+                candidates = await asyncio.to_thread(self.indexes.scoped_search, name, path, params['position'], self.text(path), self.text)
+                if candidates is None:
+                    candidates = await asyncio.to_thread(self.indexes.search, name, 'all', 3, True)
         # Index candidates are hints. Binding is always requested at the original
         # use site in the compiler's validated project/defines/search paths.
         paths = [path] + [Path(row['file_path']) for row in candidates]
@@ -419,11 +421,17 @@ class Server:
                             continue
                     return results
                 return await asyncio.to_thread(collect)
+            scoped = await asyncio.to_thread(self.indexes.scoped_search, name, path, params['position'], text, self.text)
+            if scoped is not None:
+                rows = scoped
             if not rows:
                 return None
             if method == 'textDocument/hover':
-                return {'contents': {'kind': 'markdown', 'value': '```pascal\n' + rows[0]['content'] + '\n```\n\nIndexed declaration'}}
-            return [symbol(row)['location'] for row in rows if row['is_declaration']] or [symbol(rows[0])['location']]
+                return {'contents': {'kind': 'markdown', 'value': '```pascal\n' + rows[0]['content'] + '\n```\n\nIndexed declaration'},
+                        **({'scopeCandidate': rows[0]['scope_candidate']} if rows[0].get('scope_candidate') else {})}
+            selected = [row for row in rows if row['is_declaration']] or rows[:1]
+            return [dict(symbol(row)['location'], **({'scopeCandidate': row['scope_candidate']} if row.get('scope_candidate') else {}))
+                    for row in selected]
         raise RpcError(-32601, 'Method not supported: ' + method)
 
     async def handle(self, message):

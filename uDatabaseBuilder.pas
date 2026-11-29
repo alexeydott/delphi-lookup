@@ -44,7 +44,7 @@ type
     Visibility: string;
     StartLine: Integer;
     EndLine: Integer;
-    SourceSpansJSON, SelectionSpanJSON, OwnerFileName: string;
+    SourceSpansJSON, SelectionSpanJSON, OwnerFileName, ScopeGraphJSON: string;
     IsDeclaration: Boolean;
 
     // Classification
@@ -134,6 +134,7 @@ type
     function GroupChunksByFile(AChunks: TCodeChunkList): TDictionary<string, TList<TCodeChunk>>;
 
     // REQ-007: FTS5 management for deferred population
+    procedure StoreScopeFiles(const Owner, GraphJSON: string);
     procedure InsertSymbolToFTS5(ASymbolID: Integer; const AName, AFullName, AContent, AComments: string);
     procedure PopulateFTS5Bulk;
     procedure DropFTS5Table;
@@ -569,6 +570,7 @@ begin
         start_line INTEGER,
         end_line INTEGER,
         source_spans TEXT,
+        scope_graph TEXT,
         selection_span TEXT,
         owner_file_path TEXT NOT NULL DEFAULT '',
         content_type TEXT NOT NULL DEFAULT 'code',
@@ -1152,6 +1154,21 @@ end;
 
 { REQ-007: FTS5 Management Methods }
 
+procedure TDatabaseBuilder.StoreScopeFiles(const Owner, GraphJSON: string);
+var Parsed: TJSONValue; Hashes: TJSONObject; Pair: TJSONPair;
+begin
+  if GraphJSON='' then Exit;
+  Parsed:=TJSONObject.ParseJSONValue(GraphJSON);
+  try
+    if not (Parsed is TJSONObject) then raise Exception.Create('Invalid scope graph');
+    Hashes:=TJSONObject(Parsed).GetValue<TJSONObject>('sourceHashes');
+    FConnection.ExecSQL('DELETE FROM scope_graph_files WHERE owner_file_path=?',[Owner]);
+    for Pair in Hashes do
+      FConnection.ExecSQL('INSERT OR IGNORE INTO scope_graph_files(owner_file_path,file_path) VALUES(?,?)',
+        [Owner,Pair.JsonString.Value]);
+  finally Parsed.Free; end;
+end;
+
 procedure TDatabaseBuilder.InsertSymbolToFTS5(ASymbolID: Integer;
   const AName, AFullName, AContent, AComments: string);
 begin
@@ -1421,13 +1438,13 @@ begin
         name, full_name, type, file_path, content, enriched_text,
         spanish_terms, domain_tags, comments,
         parent_class, implemented_interfaces, visibility,
-        start_line, end_line, source_spans, selection_span, owner_file_path, content_type, source_category, framework,
+        start_line, end_line, source_spans, selection_span, owner_file_path, scope_graph, content_type, source_category, framework,
         is_declaration, content_hash
       ) VALUES (
         :name, :full_name, :type, :file_path, :content, :enriched_text,
         :spanish_terms, :domain_tags, :comments,
         :parent_class, :implemented_interfaces, :visibility,
-        :start_line, :end_line, :source_spans, :selection_span, :owner_file_path, :content_type, :source_category, :framework,
+        :start_line, :end_line, :source_spans, :selection_span, :owner_file_path, :scope_graph, :content_type, :source_category, :framework,
         :is_declaration, :content_hash
       )
     ''';
@@ -1446,6 +1463,7 @@ begin
     FQuery.ParamByName('visibility').AsWideString := AChunk.Visibility;
     FQuery.ParamByName('start_line').AsInteger := AChunk.StartLine;
     FQuery.ParamByName('end_line').AsInteger := AChunk.EndLine;
+    FQuery.ParamByName('scope_graph').AsWideString := AChunk.ScopeGraphJSON;
     FQuery.ParamByName('source_spans').AsWideString := AChunk.SourceSpansJSON;
     FQuery.ParamByName('selection_span').AsWideString := AChunk.SelectionSpanJSON;
     if AChunk.OwnerFileName<>'' then FQuery.ParamByName('owner_file_path').AsWideString:=AChunk.OwnerFileName
@@ -1476,6 +1494,8 @@ begin
     FQuery.Open;
     SymbolID := FQuery.FieldByName('id').AsInteger;
     FQuery.Close;
+
+    StoreScopeFiles(AChunk.OwnerFileName,AChunk.ScopeGraphJSON);
 
     // REQ-007: Insert into FTS5 (unless deferred for bulk population)
     InsertSymbolToFTS5(SymbolID, AChunk.Name, AChunk.FullName, FTSContent, AChunk.Comments);
@@ -2423,6 +2443,7 @@ begin
         start_line INTEGER,
         end_line INTEGER,
         source_spans TEXT,
+        scope_graph TEXT,
         selection_span TEXT,
         owner_file_path TEXT NOT NULL DEFAULT '',
         content_type TEXT NOT NULL DEFAULT 'code',
@@ -2453,7 +2474,7 @@ begin
         id, name, full_name, type, file_path, content, enriched_text,
         spanish_terms, domain_tags, comments, parent_class,
         implemented_interfaces, visibility, start_line, end_line,
-        source_spans, selection_span, owner_file_path,
+        source_spans, selection_span, owner_file_path, scope_graph,
         content_type, source_category, framework, platforms,
         delphi_version, introduced_version, deprecated_version,
         is_declaration, is_inherited, inherited_from, content_hash, created_at
@@ -2520,7 +2541,9 @@ const
   ///   1: text bound as UTF-16 (T-67W7; also marked text_encoding='utf16')
   ///   2: TruncateAtImplementation counts conditionals per directive (T-5AF2)
   ///   3: full implementation AST and current DelphiAST grammar
-  INDEX_FORMAT = 4;
+  ///   4: physical source ranges and include owners
+  ///   5: optional AST scope/import snapshots
+  INDEX_FORMAT = 5;
 
 class procedure TDatabaseBuilder.MigrateIndexFormat(AConnection: TFDConnection);
 var
@@ -2553,7 +2576,7 @@ begin
       Exit; // No metadata yet: CreateTables runs first and the next call marks it
 
     if Exists('SELECT 1 FROM sqlite_master WHERE type=''table'' AND name=''symbols''') then
-      for var ColumnName in ['source_spans','selection_span'] do
+      for var ColumnName in ['source_spans','selection_span','scope_graph'] do
         if not Exists('SELECT 1 FROM pragma_table_info(''symbols'') WHERE name='''+ColumnName+'''') then
           Exec('ALTER TABLE symbols ADD COLUMN '+ColumnName+' TEXT');
     if Exists('SELECT 1 FROM sqlite_master WHERE type=''table'' AND name=''symbols''') and
@@ -2562,6 +2585,13 @@ begin
       Exec('ALTER TABLE symbols ADD COLUMN owner_file_path TEXT NOT NULL DEFAULT ''''');
       Exec('UPDATE symbols SET owner_file_path=file_path');
     end;
+
+    Exec('CREATE TABLE IF NOT EXISTS scope_graph_files ('+
+      'owner_file_path TEXT COLLATE NOCASE NOT NULL, file_path TEXT COLLATE NOCASE NOT NULL, '+
+      'PRIMARY KEY(owner_file_path,file_path))');
+    Exec('CREATE INDEX IF NOT EXISTS idx_scope_graph_file ON scope_graph_files(file_path)');
+    Exec('CREATE TRIGGER IF NOT EXISTS scope_graph_owner_delete AFTER DELETE ON symbols '+
+      'WHEN OLD.type=''unit'' BEGIN DELETE FROM scope_graph_files WHERE owner_file_path=OLD.owner_file_path; END');
 
     Query.Open('SELECT value FROM metadata WHERE key=''index_format''');
     try
@@ -2886,12 +2916,12 @@ begin
         INSERT OR REPLACE INTO symbols (
           name, full_name, type, file_path, content, enriched_text,
           comments, parent_class, implemented_interfaces, visibility,
-          start_line, end_line, source_spans, selection_span, owner_file_path, content_type, source_category, framework,
+          start_line, end_line, source_spans, selection_span, owner_file_path, scope_graph, content_type, source_category, framework,
           is_declaration, content_hash
         ) VALUES (
           :name, :full_name, :type, :file_path, :content, :enriched_text,
           :comments, :parent_class, :implemented_interfaces, :visibility,
-          :start_line, :end_line, :source_spans, :selection_span, :owner_file_path, :content_type, :source_category, :framework,
+          :start_line, :end_line, :source_spans, :selection_span, :owner_file_path, :scope_graph, :content_type, :source_category, :framework,
           :is_declaration, :content_hash
         )
       ''';
@@ -2908,6 +2938,7 @@ begin
       FQuery.ParamByName('visibility').AsWideString := Symbol.Visibility;
       FQuery.ParamByName('start_line').AsInteger := Symbol.StartLine;
       FQuery.ParamByName('end_line').AsInteger := Symbol.EndLine;
+      FQuery.ParamByName('scope_graph').AsWideString := Symbol.ScopeGraphJSON;
       FQuery.ParamByName('source_spans').AsWideString := Symbol.SourceSpansJSON;
       FQuery.ParamByName('selection_span').AsWideString := Symbol.SelectionSpanJSON;
       if Symbol.OwnerFileName<>'' then FQuery.ParamByName('owner_file_path').AsWideString:=Symbol.OwnerFileName
@@ -2933,6 +2964,8 @@ begin
       FQuery.Open;
       SymbolID := FQuery.FieldByName('id').AsInteger;
       FQuery.Close;
+
+      StoreScopeFiles(Symbol.OwnerFileName,Symbol.ScopeGraphJSON);
 
       // REQ-007: Insert into FTS5 (unless deferred for bulk population)
       InsertSymbolToFTS5(SymbolID, Symbol.Name, Symbol.FullName, Symbol.Content, Symbol.Comments);

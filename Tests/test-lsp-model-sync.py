@@ -65,6 +65,9 @@ class LazyPeer:
 
 
 class NoIndex:
+    def scoped_search(self, *args):
+        return None
+
     def search(self, *args):
         return []
 

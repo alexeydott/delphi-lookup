@@ -176,3 +176,14 @@ older indexes to populate ranges. Updating an owner also removes its include-der
 records. Navigation uses name selections; document symbols use complete single-file
 ranges when available. Indexed navigation remains approximate. See
 [the source-range contract](docs/SOURCE-RANGES.md).
+
+### Scope-aware index candidates
+
+Index format 5 adds optional AST scope/import snapshots. Hybrid/MCP definition,
+declaration and hover requests can return `scopeCandidate` with the lexical/import
+reason, graph-local declaration ID, source owner and configuration fingerprint.
+Use the original UTF-16 use site. Overloads and ambiguous imports stay separate;
+these remain approximate index results. Graph rules require matching saved/unsaved
+source snapshots and context. Reindex saved changes to refresh the graph.
+Unsupported or unavailable graph dependencies use the existing flat fallback;
+native DelphiLSP remains the semantic authority. See docs/SCOPE-GRAPH.md.

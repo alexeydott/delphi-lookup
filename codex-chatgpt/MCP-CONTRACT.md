@@ -52,6 +52,13 @@ separate. Missing legacy metadata falls back to line-only positions. See
 [source ranges](../docs/SOURCE-RANGES.md). These fields do not change API 2.x
 or the approximate nature of indexed navigation.
 
+Indexed navigation/hover may additionally include `scopeCandidate`: graph-local
+`declarationId` and `scopeId`, candidate `reason`/`rank`, `unitName`, `sourceOwner`,
+`configurationFingerprint`, `database` and `approximate: true`. This optional
+metadata describes the fresh AST scope/import snapshot used to narrow candidates;
+it does not assert binding or change API 2.x. Ambiguities and overloads remain
+separate. See [scope-aware navigation](../docs/SCOPE-GRAPH.md).
+
 ## Status and session boundaries
 
 Status includes `apiVersion`, the selected IDE/native executable/compiler DLL,

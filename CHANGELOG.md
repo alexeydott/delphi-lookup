@@ -6,6 +6,10 @@ All notable changes to delphi-lookup will be documented in this file.
 
 ### Added
 
+- Optional portable AST scope/import snapshots with declaration identity, lexical
+  nesting, visibility, ordered imports and available type/ancestor edges.
+- Scope-aware hybrid LSP/MCP candidates with shadowing, import/member filtering,
+  ambiguity explanations, configuration provenance and source-freshness checks.
 - Physical AST source spans and name selections, including ordered include-file
   segments and UTF-16 positions. Index and LSP results retain exact ranges and
   the source owner of declarations produced by includes.

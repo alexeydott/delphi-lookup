@@ -48,7 +48,7 @@ type
     FFileName: string;
     FStartLine: Integer;
     FEndLine: Integer;
-    FSourceSpansJSON, FSelectionSpanJSON, FOwnerFileName: string;
+    FSourceSpansJSON, FSelectionSpanJSON, FOwnerFileName, FScopeGraphJSON: string;
     FComments: string;
     FParentClass: string;
     FImplementedInterfaces: TStringList;
@@ -70,6 +70,7 @@ type
     property FileName: string read FFileName write FFileName;
     property StartLine: Integer read FStartLine write FStartLine;
     property EndLine: Integer read FEndLine write FEndLine;
+    property ScopeGraphJSON: string read FScopeGraphJSON write FScopeGraphJSON;
     property OwnerFileName: string read FOwnerFileName write FOwnerFileName;
     property SourceSpansJSON: string read FSourceSpansJSON write FSourceSpansJSON;
     property SelectionSpanJSON: string read FSelectionSpanJSON write FSelectionSpanJSON;
@@ -161,7 +162,7 @@ type
 implementation
 
 uses
-  System.StrUtils,
+  uScopeGraph, uIndexContext, System.StrUtils,
   System.IOUtils,
   System.Math,
   System.TypInfo,
@@ -877,6 +878,9 @@ begin
             UnitChunk.EndLine := UnitChunk.StartLine;
             UnitChunk.Content := FSourceLines[UnitChunk.StartLine - 1];
             ApplyNodeSource(UnitChunk,SyntaxTree);
+            var ContextKey: string := '';
+            if FContext is TIndexContext then ContextKey:=TIndexContext(FContext).Fingerprint;
+            UnitChunk.ScopeGraphJSON:=ScopeGraphJSON(SyntaxTree,ContextKey,FSourceTexts);
             TempChunks.Add(UnitChunk);
           end;
           for J := 0 to Length(SyntaxTree.ChildNodes) - 1 do

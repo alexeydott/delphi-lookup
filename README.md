@@ -8,6 +8,11 @@ High-performance source code search and navigation system for Pascal codebases, 
 
 Includes a **hybrid LSP server** for Delphi code navigation and identifier search, plus an **MCP adapter for Codex, Claude Code and other agents**. Native DelphiLSP resolves compiler semantics; delphi-lookup supplies project and shared-library index candidates.
 
+
+Optional [AST scope/import graphs](docs/SCOPE-GRAPH.md) preserve declaration identity, lexical scopes,
+sections, visibility and available type/ancestor edges. The hybrid LSP/MCP engine
+uses fresh graph snapshots to narrow and explain indexed candidates at the use site.
+
 ## Features
 
 - **Hybrid LSP + MCP** - Native DelphiLSP navigation, background project indexing, shared-library lookup, unsaved document synchronization, and explicit result provenance
@@ -27,6 +32,8 @@ Includes a **hybrid LSP server** for Delphi code navigation and identifier searc
 
 #### Added
 
+- Optional portable AST scope/import graphs and scope-aware hybrid LSP/MCP
+  candidate selection, with explicit ambiguity, configuration and source provenance.
 - Physical AST source spans and name selections, including ordered include-file
   segments and UTF-16 positions. Index and LSP results retain exact ranges and
   the source owner of declarations produced by includes. See

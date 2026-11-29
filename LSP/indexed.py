@@ -1,12 +1,16 @@
 """Bounded, read-only symbol queries; each query sees the latest published DB."""
 from contextlib import closing
+from collections import OrderedDict
+import threading
 from pathlib import Path
 import json
 import re
 import sqlite3
 from urllib.parse import unquote, urlsplit
 
-KINDS = {'class': 5, 'interface': 11, 'record': 23, 'type': 26, 'unit': 2,
+KINDS = {'field': 8, 'parameter': 13, 'typeparam': 26, 'typedecl': 26,
+         'variable': 13, 'constant': 14, 'method': 6, 'class': 5, 'interface': 11,
+         'record': 23, 'type': 26, 'unit': 2,
          'procedure': 12, 'function': 12, 'constructor': 9, 'destructor': 6,
          'property': 7, 'const': 14, 'resourcestring': 14, 'var': 13,
          'method_implementation': 6, 'reference': 13, 'file': 1}
@@ -102,6 +106,8 @@ def symbol(row):
         result['sourceSpans'] = segments
         result['sourceRangeKind'] = kind
         result['sourceOwner'] = row.get('owner_file_path') or row['file_path']
+    if row.get('scope_candidate'):
+        result['scopeCandidate'] = row['scope_candidate']
     return result
 
 
@@ -123,6 +129,9 @@ class Indexes:
         self.shared = Path(shared).resolve()
         self.projects = []
         self.errors = {}
+        self.scope_cache = OrderedDict()
+        self.scope_cache_bytes = 0
+        self.scope_cache_lock = threading.Lock()
 
     def databases(self, scope):
         if scope not in ('project', 'index', 'all'):
@@ -167,6 +176,10 @@ class Indexes:
                     if len(output) == limit:
                         return output
         return output
+
+    def scoped_search(self, name, path, position, text, read_text):
+        from scope_graph import ScopeResolver
+        return ScopeResolver(self, read_text).candidates(name, path, position, text)
 
     def reference_files(self, name, limit=200):
         paths = set()
