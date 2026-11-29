@@ -58,7 +58,12 @@ delphi-lookup.
   scope cleanup, and finalization-only Delphi unit parsing.
 - Display indexed generated names when physical signature text lacks their spelling.
 
-Index content format 13 invalidates older cached hashes for these content changes.
+- Integrate verified HIGH/LOW/SIZEOF context results, checked integer/bitwise
+  conditionals, typed SETC state and short-circuit/UNDEFINED repairs.
+- Integrate typed-constant linkage, specialized expressions, interleaved routine
+  directives and MacPas binding syntax, preserving AST kinds/source metadata.
+
+Index content format 14 invalidates older cached hashes for these content changes.
 Native DelphiLSP remains responsible for compiler semantics; the index provides
 approximate navigation candidates and does not imply compatibility with every
 Pascal dialect.

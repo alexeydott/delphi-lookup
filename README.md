@@ -66,6 +66,25 @@ released range-tracking scratch data and independent AST/clone lifetimes.
 
 Implemented parser integrations and their provenance are listed in [UPSTREAM.md](UPSTREAM.md).
 
+### 2026-11-30 — Conditional context and remaining-input repairs
+
+- Add copied, validated HIGH/LOW/SIZEOF result catalogs from the actual source
+  compiler; context changes invalidate cached extraction. No layouts are guessed.
+- Preserve FPC Int64 arithmetic/bitwise values and Boolean short circuiting; diagnose
+  overflow and division by zero. Preserve SETC Boolean types, definition state,
+  UNDEF/ClearDefines boundaries and UNDEFINED guards.
+- Parse typed-constant linkage, specialized expressions, interleaved routine and
+  bracket directives, and MacPas contextual parameter names, ellipses and cblock types.
+- Repeat 36 unresolved/partial inputs: 7 full parses, 8 interface recoveries,
+  21 explicit fallbacks; 87,623 aggregate AST records, 36 isolated SQLite/FTS checks
+  and 45 successful searches. Across the earlier 65 inputs: 36 full, 8 partial,
+  21 fallback, 99,382 aggregate records, with no lost earlier full positives.
+- Pass 212 headless checks on Delphi Win32/Win64 and Windows FPC. Required
+  dependency/private layout context and invalid/foreign/legacy inputs remain
+  explicit limits; detailed source data and compiler evidence stay local.
+- Refresh older hashes through content format 14; profiler contexts also accept
+  verified intrinsic results. The run is focused, not a new full-corpus benchmark.
+
 ### 2026-11-29 — FPC source syntax and macros
 
 - Add opt-in source modes, bounded object-like replacement macros and explicit

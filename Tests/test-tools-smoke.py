@@ -25,7 +25,7 @@ def main():
                                   capture_output=True, timeout=60, check=True).stdout.decode('utf-8-sig' if name == 'delphi-lookup.exe' else 'mbcs')
         run('delphi-indexer.exe', root, '--no-config', '--database', db, '--category', 'user', '--force')
         with closing(sqlite3.connect(db)) as conn:
-            assert conn.execute('select value from metadata where key="index_format"').fetchone() == ('13',)
+            assert conn.execute('select value from metadata where key="index_format"').fetchone() == ('14',)
             content = conn.execute('select content from symbols where name="SmokeInternal"').fetchone()[0]
             assert 'τ → ≥ ✅' in content
         found = run('delphi-lookup.exe', 'SmokeInternal', '--no-config', '--database', db)

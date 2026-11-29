@@ -45,7 +45,7 @@ begin
 end;
 
 class function TIndexContext.Load(const FileName: string): TIndexContext;
-var Schema: Integer; ExplicitProfile: Boolean; Switches, Values, IncludeValues: TArray<string>; Text: string; Obj: TJSONObject; Parsed: TJSONValue;
+var Schema: Integer; ExplicitProfile: Boolean; Switches, Values, IncludeValues, Intrinsics: TArray<string>; Text: string; Obj: TJSONObject; Parsed: TJSONValue;
   procedure VerifyFiles(const Key: string);
   var Files: TJSONObject; Checksum: string;
   begin
@@ -90,6 +90,8 @@ begin
     VerifyFiles('configurationFiles');
     VerifyFiles('includeDependencies');
     IncludeValues:=nil;
+    Intrinsics:=nil;
+    if Obj.GetValue<TJSONArray>('conditionalIntrinsics',nil)<>nil then Intrinsics:=Strings('conditionalIntrinsics');
     if Obj.GetValue<TJSONArray>('includeValues',nil)<>nil then IncludeValues:=Strings('includeValues');
     if Obj.GetValue<Boolean>('fpcSyntax',False) and not ExplicitProfile then
       raise Exception.Create('FPC syntax requires an explicit source compiler profile');
@@ -104,7 +106,7 @@ begin
       Strings('searchPaths') + Strings('browsingPaths'),
       Obj.GetValue<Boolean>('inheritCompilerDefines',not ExplicitProfile),Switches,Values,Obj.GetValue<Boolean>('fpcSyntax',False),
       Obj.GetValue<string>('sourceMode','delphi'),IncludeValues,
-      Obj.GetValue<Boolean>('trackDeclarations',False));
+      Obj.GetValue<Boolean>('trackDeclarations',False),Intrinsics);
     try
       var Declarations:=Obj.GetValue<TJSONObject>('externalDeclarations',nil);
       if Assigned(Declarations) then

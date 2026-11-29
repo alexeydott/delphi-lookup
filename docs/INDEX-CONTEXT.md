@@ -147,6 +147,25 @@ All actual profiles, paths, compiler evidence and per-input reports remain priva
 
 ## FPC source features
 
+Optional `conditionalIntrinsics` entries supply verified results, for example
+`["HIGH(TExternalLayout)=31", "LOW(TExternalLayout)=0", "SIZEOF(TExternalLayout)=8"]`.
+Both context schemas, ASTCoverage, the indexer and the schema 1 memory profiler
+consume this catalog. It is copied per job, validated, and included in the index
+fingerprint. Only these three operations on identifiers are accepted; results are
+Int64 and SIZEOF cannot be negative. Existing built-in size rules remain authoritative.
+
+Measure with the actual source compiler, target, defines, packing and declaration
+context. Keep facts valid throughout the input and include compiler/source evidence
+in dependency fingerprints. Missing values remain diagnostic; local type layouts
+and shadowing are not inferred. Boolean conditions short-circuit unknown operands,
+while supported integer arithmetic and bitwise operations preserve numeric values
+and diagnose overflow/division by zero.
+
+Input-manifest deduplication does not define the compiler's include universe.
+Required physical includes can be absent from the standalone input manifest;
+resolve them through the owner's real include/search paths and fingerprint them.
+Never substitute another target's same-named include solely to obtain a parse.
+
 Schema 2 optionally accepts `fpcSyntax: true`, `sourceMode` (default `delphi`),
 `includeValues` (`["FPCVERSION=3.3.1"]`), and `trackDeclarations` (default false).
 These fields participate in the context fingerprint and reach both ASTCoverage
@@ -164,4 +183,4 @@ Expanded tokens have no exact physical spelling. Their declaration selections
 remain unknown and affected source ranges are partial; physical surrounding text
 retains UTF-16 coordinates. CLI output falls back to the indexed name/type when
 the physical signature lacks that name. Native compiler navigation remains the
-authority for semantic targets. Content format 13 refreshes older cached hashes.
+authority for semantic targets. Content format 14 refreshes older cached hashes.

@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / 'LSP'))
@@ -179,6 +180,39 @@ class ContextTests(unittest.TestCase):
         data = self.context().data
         data['fpcSyntax'] = True
         self.run_index(IndexContext(json.dumps(data)), success=False)
+
+    def test_intrinsic_catalog_changes_rebuild_conditional_branches(self):
+        self.files[0].write_text('unit Target0;interface {$if SIZEOF(TExternalLayout)=8}'
+            'type TSmallLayout=class end;{$else}type TLargeLayout=class end;{$endif}'
+            'implementation const BodyRetained=1;end.', encoding='utf-8')
+        self.run_index(self.explicit_context(conditionalIntrinsics=['SIZEOF(TExternalLayout)=8']))
+        self.assertTrue({'TSmallLayout', 'BodyRetained'} <= self.names())
+        self.run_index(self.explicit_context(conditionalIntrinsics=['SIZEOF(TExternalLayout)=16']))
+        self.assertIn('TLargeLayout', self.names())
+        self.assertNotIn('TSmallLayout', self.names())
+
+    def test_intrinsic_catalog_validates_and_reaches_indexing(self):
+        self.run_index(self.explicit_context(conditionalIntrinsics=['HIGH(T)=1','high( T )=2']), success=False)
+        self.run_index(self.explicit_context(conditionalIntrinsics=['SIZEOF(T)=9223372036854775808']), success=False)
+        self.files[0].write_text('unit Target0;interface {$if (HIGH(TLayout)=31) and '
+            '(LOW(TLayout)=0)}type TBounded=class end;{$endif}implementation end.', encoding='utf-8')
+        self.run_index(self.explicit_context(conditionalIntrinsics=['HIGH(TLayout)=31','LOW(TLayout)=0']))
+        self.assertIn('TBounded', self.names())
+
+    def test_input_manifest_does_not_hide_physical_include_dependencies(self):
+        content = 'const IncludedValue=7;'
+        (self.includes / 'physical.inc').write_text(content, encoding='utf-8')
+        (self.search / 'canonical.inc').write_text(content, encoding='utf-8')
+        self.files[0].write_text('unit Target0;interface {$I physical.inc}implementation end.', encoding='utf-8')
+        manifest = self.base / 'selected-inputs.txt'
+        manifest.write_text(str(self.files[0]) + '\n', encoding='utf-8')
+        with patch.dict(os.environ, {'DELPHI_LOOKUP_FILE_LIST': str(manifest)}):
+            self.run_index(self.context())
+        self.assertIn('IncludedValue', self.names())
+        with closing(sqlite3.connect(self.db)) as conn:
+            source, owner = conn.execute("SELECT file_path,owner_file_path FROM symbols WHERE name='IncludedValue'").fetchone()
+            self.assertEqual(Path(source), self.includes / 'physical.inc')
+            self.assertEqual(Path(owner), self.files[0])
 
     def test_selected_compiler_switch_probe_reaches_the_ast(self):
         self.files[0].write_text('unit Target0; interface {$IFOPT O-}'
