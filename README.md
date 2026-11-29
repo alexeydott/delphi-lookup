@@ -13,7 +13,7 @@ Optional [AST scope/import graphs](docs/SCOPE-GRAPH.md) preserve declaration ide
 sections, visibility and available type/ancestor edges. The hybrid LSP/MCP engine
 uses fresh graph snapshots to narrow and explain indexed candidates at the use site.
 
-Long runs of compiler directives are scanned iteratively, preserving full implementation parsing in generated units.
+Long runs of compiler directives are scanned iteratively, preserving full implementation parsing in generated units. Temporary sort comparers have explicit local ownership to prevent accumulation across repeated parses.
 
 [Parser memory ownership and profiling](docs/MEMORY.md) cover bounded per-run string reuse,
 released range-tracking scratch data and independent AST/clone lifetimes.

@@ -44,3 +44,7 @@ Compiler-directive runs are scanned iteratively. Callback advancement is drained
 by the outer lexer loop, preventing stack growth for generated link/resource and
 conditional sequences while retaining active directive nodes and implementation
 symbols. Force a refresh to replace earlier interface-only fallback snapshots.
+
+Span and project-sort comparers have local interface owners, including for empty
+and singleton lists. Repeated parser runs release these temporary objects after
+each merge/sort instead of accumulating them across the corpus.
