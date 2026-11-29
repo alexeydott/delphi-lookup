@@ -2841,8 +2841,8 @@ begin
   Prefix := StringReplace(Prefix, '%', '!%', [rfReplaceAll]);
   Prefix := StringReplace(Prefix, '_', '!_', [rfReplaceAll]) + '%';
   FQuery.SQL.Text := 'SELECT COUNT(*) FROM ('+
-    'SELECT file_path FROM indexed_files WHERE file_path LIKE :root ESCAPE ''!'' UNION '+
-    'SELECT file_path FROM file_hashes WHERE file_path LIKE :root ESCAPE ''!'')';
+    'SELECT file_path COLLATE NOCASE FROM indexed_files WHERE file_path LIKE :root ESCAPE ''!'' UNION '+
+    'SELECT file_path COLLATE NOCASE FROM file_hashes WHERE file_path LIKE :root ESCAPE ''!'')';
   FQuery.ParamByName('root').AsWideString := Prefix;
   FQuery.Open;
   try AFilesCount := FQuery.Fields[0].AsInteger; finally FQuery.Close; end;

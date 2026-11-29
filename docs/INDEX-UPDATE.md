@@ -60,3 +60,8 @@ Hash checkpoints belong to the owning input, including when declarations come
 from include files. Deletion-only updates finalize the remaining snapshot and
 invalidate cached results even when no source needs parsing. Folder prefixes
 are treated literally when calculating totals.
+
+Incremental detection combines both supported hash tables. Current writer
+checkpoints take precedence over older migrated values, so partial migrations
+do not suppress edits or deletions. Folder totals deduplicate path casing
+across hash records.

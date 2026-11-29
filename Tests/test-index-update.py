@@ -79,6 +79,15 @@ class UpdateTest(unittest.TestCase):
         (self.root / 'Sibling.pas').write_text('unit Sibling; interface type TSibling = class end; implementation end.')
         self.run_index(None, '--force')
         self.root = primary
+        with closing(sqlite3.connect(self.db)) as conn:
+            # An upgrade can leave a partial newer hash table beside current checkpoints.
+            conn.execute('INSERT INTO indexed_files(file_path,folder_path,file_hash,last_modified,indexed_at,chunks_count) '
+                         'SELECT file_path,?,file_hash,0,0,chunk_count FROM file_hashes WHERE file_path=?',
+                         [str(self.root), str(unchanged)])
+            conn.execute('INSERT INTO file_hashes(file_path,file_hash,file_size,last_indexed,chunk_count) '
+                         'SELECT upper(file_path),file_hash,file_size,last_indexed,chunk_count FROM file_hashes WHERE file_path=?',
+                         [str(unchanged)])
+            conn.commit()
         self.unit.write_text(original.replace('implementation', 'type TAdded = class end; implementation'))
         self.run_index()
         with closing(sqlite3.connect(self.db)) as conn:

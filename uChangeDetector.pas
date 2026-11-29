@@ -298,52 +298,35 @@ begin
 end;
 
 procedure TChangeDetector.LoadFileHashCache(const ARootPath: string);
-var
-  UseIndexedFiles: Boolean;
+var TableName, Pattern: string;
 begin
   FFileHashCache.Clear;
-  UseIndexedFiles := False;
-
-  // Try indexed_files first (new schema), fall back to file_hashes (legacy)
-  try
-    FQuery.SQL.Text :=
-      'SELECT file_path, file_hash FROM indexed_files WHERE file_path LIKE :root_pattern';
-    FQuery.ParamByName('root_pattern').AsWideString := ARootPath + '%';
-    FQuery.Open;
-    UseIndexedFiles := not FQuery.Eof;  // Only use if there's data
-    if not UseIndexedFiles then
-      FQuery.Close;
-  except
-    // indexed_files might not exist
-    FQuery.Close;
-  end;
-
-  // Fall back to file_hashes if indexed_files is empty or doesn't exist
-  if not UseIndexedFiles then
+  Pattern := IncludeTrailingPathDelimiter(ARootPath);
+  Pattern := StringReplace(Pattern, '!', '!!', [rfReplaceAll]);
+  Pattern := StringReplace(Pattern, '%', '!%', [rfReplaceAll]);
+  Pattern := StringReplace(Pattern, '_', '!_', [rfReplaceAll]) + '%';
+  // Upgraded databases may have only a partial indexed_files snapshot. The
+  // current writer checkpoints file_hashes, whose values take precedence.
+  for TableName in ['indexed_files', 'file_hashes'] do
   begin
     try
-      FQuery.SQL.Text :=
-        'SELECT file_path, file_hash FROM file_hashes WHERE file_path LIKE :root_pattern';
-      FQuery.ParamByName('root_pattern').AsWideString := ARootPath + '%';
+      FQuery.SQL.Text := 'SELECT file_path, file_hash FROM ' + TableName +
+        ' WHERE file_path LIKE :root_pattern ESCAPE ''!''';
+      FQuery.ParamByName('root_pattern').AsWideString := Pattern;
       FQuery.Open;
     except
-      // file_hashes might not exist either
+      // Either hash table can be absent in an older database.
       FQuery.Close;
-      Exit;
+      Continue;
     end;
-  end;
-
-  try
-    while not FQuery.Eof do
-    begin
-      FFileHashCache.AddOrSetValue(
-        FQuery.FieldByName('file_path').AsString,
-        FQuery.FieldByName('file_hash').AsString
-      );
-      FQuery.Next;
-    end;
-  finally
-    FQuery.Close;
+    try
+      while not FQuery.Eof do
+      begin
+        FFileHashCache.AddOrSetValue(FQuery.FieldByName('file_path').AsString,
+          FQuery.FieldByName('file_hash').AsString);
+        FQuery.Next;
+      end;
+    finally FQuery.Close; end;
   end;
 end;
 

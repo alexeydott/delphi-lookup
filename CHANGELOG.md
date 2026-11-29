@@ -4,6 +4,7 @@ All notable changes to delphi-lookup will be documented in this file.
 
 ## 2026-11-29 — Fork updates
 
+- Merge hash metadata across schema upgrades so partial tables do not hide modified or deleted sources.
 - Keep complete folder statistics after partial updates, track includes through their owning source, and invalidate caches for deletion-only changes.
 - Parse local type aliases that shadow predefined string names, preserving implementation extraction in compatibility units.
 - Release source-span and project-sort comparers during repeated parsing, including empty and singleton lists.
