@@ -33,11 +33,32 @@ released range-tracking scratch data and independent AST/clone lifetimes.
 - **Parallel Processing** - Multi-threaded AST parsing and folder scanning
 - **Category Filtering** - Separate user code, stdlib, third-party
 - **Framework Detection** - Multi-tier VCL/FMX/RTL classification (packages, uses clause, path)
-- **Scalable** - Tested with 672K+ symbols (3.2GB database)
+- **Scalable** - Streaming source reads and prepared symbol/FTS writes; see the [anonymized validation scale](#performance-and-validation-scale-anonymized)
 
 ## CHANGELOG
 
 ### 2026-11-29 — Fork updates
+
+#### Performance and validation scale (anonymized)
+
+- Exercised full indexing and unchanged incremental passes on **23,742 selected
+  `.pas` files (approximately 1.0 GB of raw source)** across private mixed
+  codebases, using Windows x64 Release and FTS5 without embeddings. Separate
+  include-file bytes are outside this size figure; input count does not imply
+  full AST coverage for unsupported dialects or invalid fixtures.
+- In a staged full-run comparison, the maximum OS working-set peak decreased by
+  approximately **54%**, the maximum sampled private-byte peak by **62%**, total
+  measured indexer run time by **18%**, and logical process write volume by **16%**. This
+  comparison also increased the buffer from 500 to 5,000 records; cache state and
+  overlapping background work differed. These figures describe the combined
+  setup. Validation and post-run fallback maintenance are outside the timed phase.
+- A separate writer-only benchmark on **20,000 identical anonymous records**
+  reduced CPU time by approximately **87% (about 7.6 times)** after prepared
+  command reuse and direct row-ID retrieval. Output records and FTS consistency were checked. Repeated-parser
+  checks also confirmed that temporary comparer allocations no longer accumulate.
+- These measurements cover DelphiAST and the indexer. Native DelphiLSP has a
+  separate compiler model and memory budget. Corpus paths, identifiers, configurations
+  and per-codebase reports remain private and excluded from version control.
 
 #### Added
 
