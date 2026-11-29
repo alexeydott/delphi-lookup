@@ -65,6 +65,40 @@ class UpdateTest(unittest.TestCase):
         self.update('-InventoryOnly', '-Config', str(alternate))
         self.assertEqual(hashlib.sha256(self.db.read_bytes()).digest(), digest)
 
+    def test_partial_and_deletion_updates_preserve_totals_and_owner_hashes(self):
+        self.root = self.base / 'source_%!'; self.root.mkdir()
+        self.unit = self.root / 'Example.pas'
+        (self.root / 'Shared.inc').write_text('type TIncluded = class end;')
+        original = 'unit Example; interface {$I Shared.inc} implementation end.'
+        self.unit.write_text(original)
+        unchanged = self.root / 'Unchanged.pas'
+        unchanged.write_text('unit Unchanged; interface type TUnchanged = class end; implementation end.')
+        self.run_index(None, '--force')
+        primary = self.root
+        self.root = self.base / 'sourceAX!'; self.root.mkdir()
+        (self.root / 'Sibling.pas').write_text('unit Sibling; interface type TSibling = class end; implementation end.')
+        self.run_index(None, '--force')
+        self.root = primary
+        self.unit.write_text(original.replace('implementation', 'type TAdded = class end; implementation'))
+        self.run_index()
+        with closing(sqlite3.connect(self.db)) as conn:
+            self.assertEqual(conn.execute('SELECT files_count,chunks_count FROM indexed_folders WHERE folder_path=?',
+                [str(self.root)]).fetchone(), (2, 5))
+            paths = {Path(r[0]) for r in conn.execute('SELECT file_path FROM indexed_files UNION SELECT file_path FROM file_hashes') if Path(r[0]).parent == self.root}
+            self.assertEqual(paths, {self.unit, unchanged})
+            conn.execute("INSERT INTO query_cache(query_hash,query_text,result_count,cache_valid) VALUES('fixture','removed declaration',1,1)")
+            conn.execute("INSERT INTO query_log(query_hash,query_text,duration_ms,result_count,cache_valid) VALUES('fixture','removed declaration',0,1,1)")
+            conn.execute("UPDATE metadata SET value='old-snapshot' WHERE key='last_update'")
+            conn.commit()
+        self.unit.unlink()
+        self.run_index()
+        with closing(sqlite3.connect(self.db)) as conn:
+            self.assertEqual(conn.execute('SELECT files_count,chunks_count FROM indexed_folders WHERE folder_path=?',
+                [str(self.root)]).fetchone(), (1, 2))
+            self.assertEqual(conn.execute("SELECT cache_valid FROM query_cache WHERE query_hash='fixture'").fetchone()[0], 0)
+            self.assertEqual(conn.execute("SELECT cache_valid FROM query_log WHERE query_hash='fixture'").fetchone()[0], 0)
+            self.assertNotEqual(conn.execute("SELECT value FROM metadata WHERE key='last_update'").fetchone()[0], 'old-snapshot')
+
     def test_manifest_prunes_unselected_directories(self):
         excluded = self.root / 'unselected'; excluded.mkdir()
         (excluded / 'Ignored.pas').write_text('unit Ignored; interface type TIgnored = class end; implementation end.')

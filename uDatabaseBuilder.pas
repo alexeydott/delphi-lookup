@@ -117,6 +117,7 @@ type
     procedure CreateTables;
     procedure InsertSymbol(AChunk: TCodeChunk; AEmbedding: TEmbedding); overload;
     procedure CreateIndexes;
+    procedure GetFolderTotals(const AFolderPath: string; out AFilesCount, AChunksCount: Integer);
     function DetectFramework(const AFilePath, AUnitName: string): string;
     procedure StoreMetadata(const AKey, AValue: string);
     procedure RecordFolderIndexing(const AFolderPath: string;
@@ -174,7 +175,7 @@ type
     /// <summary>Finalize folder indexing (update indexed_folders, final commit)</summary>
     /// <param name="AFilesModified">Number of files actually modified (0 = skip cache invalidation)</param>
     procedure FinalizeFolder(const AFolderPath: string; AFilesCount, AChunksCount: Integer;
-      AStartTime: TDateTime; AFilesModified: Integer);
+      AStartTime: TDateTime; AFilesModified: Integer; ARefreshTotals: Boolean = False);
 
     /// <summary>Update indexed_at timestamp for a folder without reprocessing.
     /// Use when verifying a folder has no changes but want to record the verification time.</summary>
@@ -2831,13 +2832,36 @@ begin
   FConnection.StartTransaction;
 end;
 
+procedure TDatabaseBuilder.GetFolderTotals(const AFolderPath: string;
+  out AFilesCount, AChunksCount: Integer);
+var Prefix: string;
+begin
+  Prefix := IncludeTrailingPathDelimiter(AFolderPath);
+  Prefix := StringReplace(Prefix, '!', '!!', [rfReplaceAll]);
+  Prefix := StringReplace(Prefix, '%', '!%', [rfReplaceAll]);
+  Prefix := StringReplace(Prefix, '_', '!_', [rfReplaceAll]) + '%';
+  FQuery.SQL.Text := 'SELECT COUNT(*) FROM ('+
+    'SELECT file_path FROM indexed_files WHERE file_path LIKE :root ESCAPE ''!'' UNION '+
+    'SELECT file_path FROM file_hashes WHERE file_path LIKE :root ESCAPE ''!'')';
+  FQuery.ParamByName('root').AsWideString := Prefix;
+  FQuery.Open;
+  try AFilesCount := FQuery.Fields[0].AsInteger; finally FQuery.Close; end;
+  FQuery.SQL.Text := 'SELECT COUNT(*) FROM symbols WHERE owner_file_path LIKE :root ESCAPE ''!'' '+
+    'OR ((owner_file_path IS NULL OR owner_file_path='''') AND file_path LIKE :root ESCAPE ''!'')';
+  FQuery.ParamByName('root').AsWideString := Prefix;
+  FQuery.Open;
+  try AChunksCount := FQuery.Fields[0].AsInteger; finally FQuery.Close; end;
+end;
+
 procedure TDatabaseBuilder.FinalizeFolder(const AFolderPath: string;
-  AFilesCount, AChunksCount: Integer; AStartTime: TDateTime; AFilesModified: Integer);
+  AFilesCount, AChunksCount: Integer; AStartTime: TDateTime; AFilesModified: Integer;
+  ARefreshTotals: Boolean);
 var
   EndTime: TDateTime;
   ChangeDetector: TChangeDetector;
   FolderHash: string;
   SubfoldersList: string;
+  FilesCount, ChunksCount: Integer;
 begin
   EndTime := Now;
 
@@ -2861,8 +2885,11 @@ begin
   // Update last_update timestamp (when indexing completed, not started)
   StoreMetadata('last_update', FormatDateTime('yyyy-mm-dd hh:nn:ss', EndTime));
 
+  FilesCount := AFilesCount; ChunksCount := AChunksCount;
+  if ARefreshTotals then GetFolderTotals(AFolderPath, FilesCount, ChunksCount);
+
   // Record folder indexing with hash for change detection
-  RecordFolderIndexing(AFolderPath, AStartTime, EndTime, AFilesCount, AChunksCount,
+  RecordFolderIndexing(AFolderPath, AStartTime, EndTime, FilesCount, ChunksCount,
     FolderHash, SubfoldersList);
 
   // Only invalidate query cache if files were actually modified
@@ -2879,7 +2906,7 @@ begin
   FQuery.Open;
   FQuery.Close;
 
-  WriteLn(Format('  Folder finalized: %d files, %d chunks', [AFilesCount, AChunksCount]));
+  WriteLn(Format('  Folder finalized: %d files, %d chunks', [FilesCount, ChunksCount]));
 end;
 
 procedure TDatabaseBuilder.TouchFolderTimestamp(const AFolderPath: string);

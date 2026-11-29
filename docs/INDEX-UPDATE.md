@@ -54,3 +54,9 @@ separate [selected IDE/project workflow](INDEX-CONTEXT.md).
 
 After grammar or source-range fixes in a parser upgrade, use a full refresh to
 replace prior fallback records and stored ranges, even when source files did not change.
+
+Partial incremental refreshes retain totals for the complete registered folder.
+Hash checkpoints belong to the owning input, including when declarations come
+from include files. Deletion-only updates finalize the remaining snapshot and
+invalidate cached results even when no source needs parsing. Folder prefixes
+are treated literally when calculating totals.

@@ -1792,24 +1792,41 @@ begin
     // If no changed files, we're done - but update timestamp to record verification
     if ChangedFiles.Count = 0 then
     begin
-      // Update indexed_at to record that we verified this folder
-      var TouchQuery := TFDQuery.Create(nil);
-      try
-        TouchQuery.Connection := Connection;
-        TouchQuery.SQL.Text :=
-          'UPDATE indexed_folders SET indexed_at = :indexed_at WHERE folder_path = :folder_path';
-        TouchQuery.ParamByName('indexed_at').AsWideString := FormatDateTime('yyyy-mm-dd hh:nn:ss', Now);
-        TouchQuery.ParamByName('folder_path').AsWideString := FolderPath;
-        TouchQuery.ExecSQL;
-        Connection.Commit;
-      finally
-        TouchQuery.Free;
+      if (DeletedFileCount > 0) or (DeletedFolderCount > 0) then
+      begin
+        if Connection.InTransaction then Connection.Commit;
+        Connection.Close;
+        DatabaseBuilder := TDatabaseBuilder.Create;
+        try
+          DatabaseBuilder.InitializeForHybrid(DatabaseFile, EmbeddingURL, EmbeddingModel,
+            EmbeddingDimensions, ContentType, SourceCategory, ExplicitFramework, MappingFile);
+          DatabaseBuilder.FinalizeFolder(FolderPath, 0, 0, StartTime,
+            DeletedFileCount + DeletedFolderCount, True);
+        finally DatabaseBuilder.Free; end;
+      end
+      else
+      begin
+        // Update indexed_at to record that we verified this folder
+        var TouchQuery := TFDQuery.Create(nil);
+        try
+          TouchQuery.Connection := Connection;
+          TouchQuery.SQL.Text :=
+            'UPDATE indexed_folders SET indexed_at = :indexed_at WHERE folder_path = :folder_path';
+          TouchQuery.ParamByName('indexed_at').AsWideString := FormatDateTime('yyyy-mm-dd hh:nn:ss', Now);
+          TouchQuery.ParamByName('folder_path').AsWideString := FolderPath;
+          TouchQuery.ExecSQL;
+          Connection.Commit;
+        finally
+          TouchQuery.Free;
+        end;
       end;
 
       TotalStopwatch.Stop;
       WriteLn;
       WriteLn('=============================================');
-      WriteLn('No changes detected. Index is up to date.');
+      if (DeletedFileCount > 0) or (DeletedFolderCount > 0) then
+        WriteLn('Deleted sources removed; no files need parsing.')
+      else WriteLn('No changes detected. Index is up to date.');
       WriteLn('Timestamp updated to record verification.');
       WriteLn(Format('Total time: %d ms', [TotalStopwatch.ElapsedMilliseconds]));
       Exit;
@@ -1936,7 +1953,8 @@ begin
           // Count chunks per file
           for I := 0 to CodeChunks.Count - 1 do
           begin
-            var ChunkFileName := CodeChunks[I].FileName;
+            var ChunkFileName := CodeChunks[I].OwnerFileName;
+            if ChunkFileName = '' then ChunkFileName := CodeChunks[I].FileName;
             if PendingFiles.ContainsKey(ChunkFileName) then
               PendingFiles[ChunkFileName] := PendingFiles[ChunkFileName] + 1
             else
@@ -1959,7 +1977,7 @@ begin
 
         // Finalize
         DatabaseBuilder.FinalizeFolder(FolderPath, ParsedFiles.Count, CodeChunks.Count,
-          StartTime, ChangedFiles.Count);
+          StartTime, ChangedFiles.Count, True);
 
         WriteLn(Format('  Wrote %d chunks in %d ms',
           [CodeChunks.Count, StepStopwatch.ElapsedMilliseconds]));
