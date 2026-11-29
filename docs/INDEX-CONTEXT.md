@@ -127,18 +127,41 @@ built-in-name overrides are rejected. Each job copies its arrays; workers and
 lookahead do not share mutable option state.
 
 Optional `externalDeclarations` maps identifiers to Boolean `DECLARED` facts.
-Use only facts proven valid throughout that input; an initial absence is not
-valid after a local declaration. Missing facts remain diagnostic. This small
-catalog does not implement point-sensitive symbol resolution or overload binding.
+By default use only facts proven valid throughout that input. Opt-in
+`trackDeclarations: true` enables per-run parsed declaration-presence scopes;
+local positive declarations then override measured initial negative facts.
+Unknown names still delegate to the catalog and remain diagnostic when absent.
+This does not resolve imports, inherited/qualified members, overloads or type layouts.
 Specialized consumers can override the virtual context `ApplyTo` and install a
 scope-aware declaration resolver. Keep the context alive while its builders run.
 
 Select include files using the build's package/CPU/OS rules. Never choose an
 arbitrary basename match from another platform. Missing generated dependencies,
-compiler include substitutions and replacement macros require their real producer
-or compiler semantics; additional search paths cannot manufacture them. Library
+compiler substitutions and unsupported preprocessing require their real producer
+or explicit supported values; additional search paths cannot manufacture them. Library
 compilation with FPC remains distinct from support for all FPC source grammar.
 
 Use the same CLI `--index-context` option and a separate database. Schema 2 does
 not configure the hybrid native child; DelphiLSP continues to use the selected IDE.
 All actual profiles, paths, compiler evidence and per-input reports remain private.
+
+## FPC source features
+
+Schema 2 optionally accepts `fpcSyntax: true`, `sourceMode` (default `delphi`),
+`includeValues` (`["FPCVERSION=3.3.1"]`), and `trackDeclarations` (default false).
+These fields participate in the context fingerprint and reach both ASTCoverage
+and all indexer paths. FPC syntax requires an explicit source compiler profile;
+the default Delphi grammar and selected native DelphiLSP backend remain unchanged.
+
+Object-like macros, bounded expansion, supported source modes and low-level
+grammar extensions are described in [the parser contract](../DelphiAST/LANGUAGE-FEATURES.md).
+Provide compiler-generated include strings explicitly; the parser never reads the
+clock/environment to guess them. `%FILE%`, `%LINE%` and `%CURRENTROUTINE%` derive
+from the source and cannot be overridden. Function-like macros, unavailable
+generated includes and semantic type-bound expressions remain diagnostic.
+
+Expanded tokens have no exact physical spelling. Their declaration selections
+remain unknown and affected source ranges are partial; physical surrounding text
+retains UTF-16 coordinates. CLI output falls back to the indexed name/type when
+the physical signature lacks that name. Native compiler navigation remains the
+authority for semantic targets. Content format 13 refreshes older cached hashes.

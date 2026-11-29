@@ -2,6 +2,29 @@
 
 All notable changes to delphi-lookup will be documented in this file.
 
+## 2026-11-29 — FPC source syntax and macros
+
+- Add opt-in source modes, bounded object-like replacement macros and explicit
+  compiler include values in standalone schema 2 profiles. Preserve physical
+  UTF-16 provenance and invalid selections for generated names.
+- Parse generic/specialized and bitpacked types, constref, symbolic operators,
+  legacy imports, routine/ABI qualifiers, variable linkage/sections, segmented
+  memory syntax, enum values and assembler clobber lists.
+- Support mode-aware nested comments, shift expressions and MacPas conditionals;
+  repair finalization-only Delphi units.
+- Add optional per-run declaration-presence tracking with resolver fallback and
+  cleanup of local/parameter/prototype scopes. Unknown semantics remain explicit.
+- Keep macro-generated names visible in CLI results even when physical signature
+  text lacks the expanded name. No source signature or exact selection is invented.
+- Repeat **65** unresolved inputs: **41** now yield **41,403** AST records
+  (**29** full parses, **12** interface recoveries); **24** retain full-text fallback.
+  All **65** isolated indexes pass SQLite/FTS checks and **118** searches pass.
+  **201** headless checks pass on Delphi Win32/Win64 and Windows FPC. Previous
+  positive context cases retain their records; default-mode checks lose no positives.
+  This focused repeat is not a new full-corpus or performance measurement.
+- Content format **13** refreshes older extraction hashes. See
+  [profile configuration and limits](docs/INDEX-CONTEXT.md#fpc-source-features).
+
 ## 2026-11-29 — Source compiler context
 
 - Fix `$IFOPT` always selecting false. Probe both signs with the selected compiler,
@@ -11,7 +34,7 @@ All notable changes to delphi-lookup will be documented in this file.
   symbols, verified integer conditional values and opt-in external declaration facts.
 - Validate/fingerprint the explicit compiler and invalidate indexes after profile
   changes; content format 12 refreshes conditional AST extraction.
-- Recheck 76 inputs: 11 complete ASTs, 53,921 AST records and 65 explicit full-text
+- Initial context-only check: 76 inputs, 11 complete ASTs, 53,921 AST records and 65 full-text
   fallbacks. All per-profile index counts and SQLite/FTS checks pass, along with
   32 valid identifier searches. Remaining dependencies/preprocessing/dialect/input
   cases are documented privately; only anonymous aggregates are published.

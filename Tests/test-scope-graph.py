@@ -172,7 +172,7 @@ class GraphTests(unittest.TestCase):
         rows = self.search('Value', 'Value := 2')
         self.assertEqual(json.loads(rows[0]['selection_span'])['start']['line'], 12)
         with closing(sqlite3.connect(self.db)) as conn:
-            self.assertEqual(conn.execute("SELECT value FROM metadata WHERE key='index_format'").fetchone()[0], '12')
+            self.assertEqual(conn.execute("SELECT value FROM metadata WHERE key='index_format'").fetchone()[0], '13')
             self.assertGreater(conn.execute('SELECT count(*) FROM scope_graph_files').fetchone()[0], 0)
 
     def test_wire_navigation_and_incremental_graph_refresh(self):

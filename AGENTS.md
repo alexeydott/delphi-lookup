@@ -209,7 +209,7 @@ source snapshots and context. Reindex saved changes to refresh the graph.
 Unsupported or unavailable graph dependencies use the existing flat fallback;
 native DelphiLSP remains the semantic authority. See docs/SCOPE-GRAPH.md.
 
-Index content format 12 invalidates older hashes for target-size conditionals,
+Index content format 13 invalidates older hashes for target-size conditionals,
 bounded recovery, complete owner replacement, distinct same-line declarations,
 owner-tracked full-text fallback files, strict native fragment recovery, repaired
 contextual type grammar and explicit missing-include validation.
@@ -246,3 +246,9 @@ states. Standalone schema 2 supports an explicitly fingerprinted source compiler
 without Delphi/host defines; it does not change the hybrid native IDE. Use verified
 numeric `conditionalValues` and only scope-invariant `externalDeclarations` facts.
 Keep actual compiler profiles and detailed results local. See docs/INDEX-CONTEXT.md.
+
+Standalone schema 2 can opt into `fpcSyntax`, `sourceMode`, explicit `includeValues`
+and per-run `trackDeclarations`. Use measured compiler facts; unknown external
+declarations and unsupported semantic expressions remain diagnostic. Expanded
+names have unknown physical selections and partial ranges. Content format 13
+refreshes cached extraction. See DelphiAST/LANGUAGE-FEATURES.md for supported syntax.

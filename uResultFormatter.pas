@@ -268,6 +268,10 @@ begin
         var CommentPos := Pos('//', Line);
         if CommentPos > 1 then
           Line := TrimRight(Copy(Line, 1, CommentPos - 1));
+        // Expanded names may have no physical spelling in this source segment.
+        // Keep the indexed identity visible without inventing a source signature.
+        if (AResult.Name<>'') and not ContainsText(Line,AResult.Name) then
+          Exit(AResult.Name + ' (' + GetResultTypeDescription(AResult) + ')');
         Result := Line;
         Exit;
       end;

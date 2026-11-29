@@ -51,7 +51,14 @@ delphi-lookup.
   compiler profiles; expose opt-in external declaration facts through the existing
   lexer resolver without pretending to provide a semantic symbol table.
 
-Index content format 12 invalidates older cached hashes for these content changes.
+- Integrate opt-in FPC source grammar, virtual-buffer object macros and explicit
+  compiler include values, preserving physical UTF-16 spans and generated-name
+  selection limits through cloning/serialization.
+- Integrate per-run declaration-presence scopes with external resolver fallback,
+  scope cleanup, and finalization-only Delphi unit parsing.
+- Display indexed generated names when physical signature text lacks their spelling.
+
+Index content format 13 invalidates older cached hashes for these content changes.
 Native DelphiLSP remains responsible for compiler semantics; the index provides
 approximate navigation candidates and does not imply compatibility with every
 Pascal dialect.

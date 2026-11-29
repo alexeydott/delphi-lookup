@@ -130,6 +130,56 @@ class ContextTests(unittest.TestCase):
         self.run_index(self.explicit_context(conditionalValues=['TRUE=1']), success=False)
         self.run_index(self.explicit_context(externalDeclarations={'Example': 'false'}), success=False)
 
+    def test_fpc_macros_keep_physical_names_and_implementation(self):
+        self.files[0].write_text('unit Target0; {$macro on}{$define API:=cdecl; external LibraryName}'
+            'interface const LibraryName=\'example\'; procedure Visible; API; '
+            'implementation const AfterExpansion=17; end.', encoding='utf-8')
+        self.run_index(self.explicit_context(fpcSyntax=True, sourceMode='objfpc'))
+        self.assertTrue({'Visible', 'AfterExpansion'} <= self.names())
+        with closing(sqlite3.connect(self.db)) as conn:
+            row = conn.execute("SELECT selection_span FROM symbols WHERE name='Visible'").fetchone()
+            span = json.loads(row[0])
+            text = self.files[0].read_text(encoding='utf-8')
+            self.assertEqual(text[span['startOffset']:span['endOffset']], 'Visible')
+
+    def test_compiler_include_values_invalidate_cached_text(self):
+        self.files[0].write_text('unit Target0; interface {$if defined PROJECT_FLAG}'
+            'const BuildStamp={$I %FPCVERSION%};{$endif} implementation end.', encoding='utf-8')
+        self.run_index(self.explicit_context(fpcSyntax=True, includeValues=['FPCVERSION=1.2.3']))
+        self.run_index(self.explicit_context(fpcSyntax=True, includeValues=['FPCVERSION=4.5.6']))
+        with closing(sqlite3.connect(self.db)) as conn:
+            fingerprint = conn.execute("SELECT value FROM metadata WHERE key='index_context_fingerprint'").fetchone()[0]
+            expected = self.explicit_context(fpcSyntax=True, includeValues=['FPCVERSION=4.5.6']).fingerprint
+            self.assertEqual(fingerprint, expected)
+            self.assertIn('BuildStamp', self.names())
+
+    def test_generated_name_is_searchable_without_invented_selection(self):
+        self.files[0].write_text('unit Target0;{$macro on}{$define SYMBOL_NAME:=GeneratedLookup}'
+            'interface function SYMBOL_NAME:Integer;cdecl;external \'example\';'
+            'implementation end.', encoding='utf-8')
+        self.run_index(self.explicit_context(fpcSyntax=True))
+        result = subprocess.run([str(REPO / 'delphi-lookup.exe'), 'GeneratedLookup',
+            '--no-config', '--database', str(self.db)], capture_output=True, timeout=30, check=True)
+        self.assertIn('GeneratedLookup', result.stdout.decode('utf-8-sig'))
+        with closing(sqlite3.connect(self.db)) as conn:
+            span = conn.execute("SELECT selection_span FROM symbols WHERE name='GeneratedLookup'").fetchone()[0]
+            self.assertIn(span, ('', None, 'null'))
+
+    def test_local_declarations_override_initial_negative_facts(self):
+        self.files[0].write_text('unit Target0; interface '
+            '{$if declared(TIntroduced)}invalid !!!{$endif}'
+            'type TIntroduced=record Value:Integer;end;'
+            '{$if not declared(TIntroduced)}invalid !!!{$endif}'
+            'implementation const BodyRetained=1;end.', encoding='utf-8')
+        self.run_index(self.explicit_context(fpcSyntax=True, trackDeclarations=True,
+                       externalDeclarations={'TIntroduced': False}))
+        self.assertTrue({'TIntroduced', 'BodyRetained'} <= self.names())
+
+    def test_fpc_syntax_requires_explicit_profile(self):
+        data = self.context().data
+        data['fpcSyntax'] = True
+        self.run_index(IndexContext(json.dumps(data)), success=False)
+
     def test_selected_compiler_switch_probe_reaches_the_ast(self):
         self.files[0].write_text('unit Target0; interface {$IFOPT O-}'
             'type TOptimizationOff=class end;{$ELSE}invalid !!!{$ENDIF}'

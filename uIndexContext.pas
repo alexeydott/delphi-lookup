@@ -45,7 +45,7 @@ begin
 end;
 
 class function TIndexContext.Load(const FileName: string): TIndexContext;
-var Schema: Integer; ExplicitProfile: Boolean; Switches, Values: TArray<string>; Text: string; Obj: TJSONObject; Parsed: TJSONValue;
+var Schema: Integer; ExplicitProfile: Boolean; Switches, Values, IncludeValues: TArray<string>; Text: string; Obj: TJSONObject; Parsed: TJSONValue;
   procedure VerifyFiles(const Key: string);
   var Files: TJSONObject; Checksum: string;
   begin
@@ -89,6 +89,10 @@ begin
       raise Exception.Create('Unsupported index context schema');
     VerifyFiles('configurationFiles');
     VerifyFiles('includeDependencies');
+    IncludeValues:=nil;
+    if Obj.GetValue<TJSONArray>('includeValues',nil)<>nil then IncludeValues:=Strings('includeValues');
+    if Obj.GetValue<Boolean>('fpcSyntax',False) and not ExplicitProfile then
+      raise Exception.Create('FPC syntax requires an explicit source compiler profile');
     Values:=nil;
     if Obj.GetValue<TJSONArray>('conditionalValues',nil)<>nil then Values:=Strings('conditionalValues');
     Switches:=nil;
@@ -98,7 +102,9 @@ begin
     Result := TIndexContext.Create(Obj.GetValue<Double>('compilerVersion'),
       Obj.GetValue<Double>('rtlVersion'), Strings('defines'), Strings('includePaths'),
       Strings('searchPaths') + Strings('browsingPaths'),
-      Obj.GetValue<Boolean>('inheritCompilerDefines',not ExplicitProfile),Switches,Values);
+      Obj.GetValue<Boolean>('inheritCompilerDefines',not ExplicitProfile),Switches,Values,Obj.GetValue<Boolean>('fpcSyntax',False),
+      Obj.GetValue<string>('sourceMode','delphi'),IncludeValues,
+      Obj.GetValue<Boolean>('trackDeclarations',False));
     try
       var Declarations:=Obj.GetValue<TJSONObject>('externalDeclarations',nil);
       if Assigned(Declarations) then

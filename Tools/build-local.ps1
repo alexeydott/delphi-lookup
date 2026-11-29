@@ -52,6 +52,7 @@ try {
         Copy-Item "$repo\DelphiAST\SOURCE-RANGES.md" "$InstallDir\DelphiAST" -Force
         Copy-Item "$repo\DelphiAST\SCOPE-GRAPH.md" "$InstallDir\DelphiAST" -Force
         Copy-Item "$repo\DelphiAST\MEMORY.md" "$InstallDir\DelphiAST" -Force
+        Copy-Item "$repo\DelphiAST\LANGUAGE-FEATURES.md" "$InstallDir\DelphiAST" -Force
         Write-Output "Installed to $InstallDir; backup: $backup"
     }
 } finally { Pop-Location }

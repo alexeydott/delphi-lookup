@@ -2572,7 +2572,8 @@ const
   ///  10: contextual identifiers and empty typed record initializer recovery
   ///  11: ordinal variant tags, ordinary string aliases and strict includes
   ///  12: exact source profiles and evaluated conditional compiler switches
-  INDEX_FORMAT = 12;
+  // FPC macro expansion, source-mode grammar and finalization-only units.
+  INDEX_FORMAT = 13;
 
 class procedure TDatabaseBuilder.MigrateIndexFormat(AConnection: TFDConnection);
 var
