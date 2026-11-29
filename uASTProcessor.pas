@@ -844,6 +844,8 @@ var
 begin
   Result := False;
   AChunks := nil;
+  // Entries reference chunks owned by one parse attempt, never another file.
+  FMethodDeclarations.Clear;
   TempChunks := TCodeChunkList.Create;
 
   Builder := TPasSyntaxTreeBuilder.Create;
@@ -1256,7 +1258,8 @@ begin
       end;
     end;
   finally
-    FMethodDeclarations.Free; // Free dictionary
+    // The processor owns this dictionary until destruction and may be reused.
+    FMethodDeclarations.Clear;
   end;
 end;
 

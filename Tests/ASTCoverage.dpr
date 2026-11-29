@@ -9,6 +9,33 @@ uses
   uFolderScanner in '..\uFolderScanner.pas',
   uIndexFileFilter in '..\uIndexFileFilter.pas';
 
+procedure AuditBatch(const Manifest, OutputFile: string);
+var Files, ParsedFiles: TStringList; Processor: TASTProcessor;
+  Chunks: TCodeChunkList; Counts: TJSONArray; Path: string;
+begin
+  Files := TStringList.Create;
+  ParsedFiles := TStringList.Create;
+  Counts := TJSONArray.Create;
+  Processor := TASTProcessor.Create;
+  try
+    Files.LoadFromFile(Manifest, TEncoding.UTF8);
+    for Path in Files do ParsedFiles.AddObject(Path, TParsedFile.Create(Path, ReadSourceFile(Path)));
+    for var Pass := 1 to 2 do
+    begin
+      Chunks := Processor.ProcessFiles(ParsedFiles);
+      try Counts.AddElement(TJSONNumber.Create(Chunks.Count));
+      finally Chunks.Free; end;
+    end;
+    TFile.WriteAllText(OutputFile, Counts.ToJSON, TEncoding.UTF8);
+  finally
+    Processor.Free;
+    Counts.Free;
+    for var I := 0 to ParsedFiles.Count-1 do ParsedFiles.Objects[I].Free;
+    ParsedFiles.Free;
+    Files.Free;
+  end;
+end;
+
 var
   Files, Lines, InterfaceLines: TStringList;
   Processor: TASTProcessor;
@@ -19,6 +46,8 @@ var
   Path, Content, Mode: string;
   I, J, K: Integer;
 begin
+  if ParamStr(3)='--batch' then
+  begin AuditBatch(ParamStr(1),ParamStr(2)); Exit; end;
   Report := TJSONArray.Create;
   Files := TStringList.Create;
   Lines := TStringList.Create;

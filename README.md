@@ -88,6 +88,8 @@ released range-tracking scratch data and independent AST/clone lifetimes.
   by column name, preserving existing rows and IDs.
 - Forced refreshes replace previous file snapshots, removing stale declarations.
   Include records owned by other sources survive a physical-file refresh.
+- Reused AST batch processors clear attempt-local references without freeing
+  their state before the processor is destroyed.
 - Manifest-backed scans prune unselected directories and skip directory links.
   Source roots are loaded from private configuration instead of bundled paths.
 - Conditional `SizeOf` expressions use built-in type sizes for the selected

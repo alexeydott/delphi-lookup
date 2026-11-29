@@ -120,6 +120,16 @@ class ASTCoverageTest(unittest.TestCase):
         self.assertEqual(symbols['Reset']['line'], 4)
         self.assertNotIn('__lookup_fragment', symbols['Compute']['content'])
 
+    def test_batch_processor_can_be_reused_and_destroyed(self):
+        report = self.root / 'batch.json'
+        result = subprocess.run([str(Path(__file__).with_name('ASTCoverage.exe')),
+            str(self.root / 'files.txt'), str(report), '--batch'], capture_output=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stdout.decode(errors='replace'))
+        counts = json.loads(report.read_text(encoding='utf-8-sig'))
+        self.assertEqual(len(counts), 2)
+        self.assertGreater(counts[0], 0)
+        self.assertEqual(counts[0], counts[1])
+
 
 if __name__ == '__main__':
     unittest.main()

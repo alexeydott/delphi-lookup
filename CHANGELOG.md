@@ -71,6 +71,8 @@ All notable changes to delphi-lookup will be documented in this file.
   symbols, while preserving include records owned by other sources.
 - Manifest scans prune unselected folders and skip directory junctions/links.
 - Standalone routine snippets retain implementation records and original lines.
+- Reused AST batch processors retain their owned state until destruction and
+  clear declaration references between parse attempts.
 - Reused parser instances clear comments before processing the next source.
 - Released parser range/marker scratch storage after completion or failure,
   streamed ordered source segments, removed Delphi UTF-16 identity offset maps
