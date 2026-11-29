@@ -24,6 +24,7 @@ class ASTCoverageTest(unittest.TestCase):
             'Comment.pas': '{ Mustache {{sample}} documentation }\nunit Comment; interface\ntype TComment = class end;\nimplementation end.',
             'Template.pas': 'Template instructions which are not Pascal\n TTemplate = class\n public procedure ActualMethod;\n end;',
             'Statements.pas': "FSQL := 'SELECT {{braces}}';\nFOther := 'second';",
+            'ConditionalStatements.pas': '{$IFDEF WIN64}Selected64 := 1;{$ELSE}Selected32 := 2;{$ENDIF}',
             'Empty.pas': 'unit Empty; interface\n// type TNotADeclaration = class end;\nimplementation end.',
             'PackageRoot.pas': 'package PackageProbe; requires rtl; end.',
             'Win32Only.pas': 'unit Win32Only; interface\n{$IFDEF WIN32}\ntype TWin32Only = class end;\n{$ENDIF}\nimplementation end.',
@@ -36,6 +37,21 @@ class ASTCoverageTest(unittest.TestCase):
             'GuardedIncludes.pas': 'unit GuardedIncludes; interface {$I RepeatedLeaf.inc}{$I RepeatedLeaf.inc} implementation end.',
             'RoutineFragments.pas': 'function Compute: Integer;\nvar Value: Integer;\nbegin Value := 3; Result := Value; end;\n'
                 'procedure Reset;\nbegin end;',
+            'DeclarationFragment.pas': "const Caption = '😀';\ntype TFragment = record Value: Integer; end;\nprocedure Apply(Value: Integer);",
+            'NoSymbols.pas': 'Notify(1); Notify(2)',
+            'DirectiveFragment.pas': '{$DEFINE LOCAL_FEATURE}',
+            'InvalidFragment.pas': 'const Value = 1; @@@',
+            'BadCharacter.pas': 'unit BadCharacter; interface const Letter=#&101; implementation end.',
+            'Deep.pas': "library Deep; const Combined=" + '+\n'.join(["'x'"] * 5001) + '; end.',
+            'Exported.pas': 'unit Exported; interface type TExample=class procedure Apply; export; end; '
+                'implementation procedure TExample.Apply; begin end; end.',
+            'ObjectMembers.pas': 'unit ObjectMembers; interface type TExample=object '
+                'private const Flag=1; public type TNested=record Value:Integer; end; '
+                'public Item:TNested; procedure Apply; end; implementation '
+                'procedure TExample.Apply; begin Item.Value:=Flag; end; end.',
+            'StringCasts.pas': 'unit StringCasts; interface procedure Apply(var Value); '
+                'implementation procedure Apply(var Value); begin AnsiString(Value):=\'x\'; '
+                'System.AnsiString(Value):=\'y\'; end; end.',
             'FMX.Prepared.pas': "unit FMX.Prepared; interface const PreparedWide = 'τ 😀'; implementation end.",
         }
         for name, text in sources.items():
@@ -104,9 +120,18 @@ class ASTCoverageTest(unittest.TestCase):
         self.assertFalse(symbols['FSQL']['declaration'])
         self.assertEqual(symbols['FOther']['line'], 2)
         self.assertIn('{{braces}}', symbols['FSQL']['content'])
+        self.assertTrue(symbols['FSQL']['sourceSpans'])
+        selection = symbols['FSQL']['selectionSpan']
+        self.assertEqual(selection['startOffset'], 0)
+        self.assertEqual(selection['endOffset'], len('FSQL'))
+        self.assertEqual(Path(selection['fileName']), self.root / 'Statements.pas')
 
     def test_empty_unit_does_not_invent_comment_symbols(self):
         self.assertEqual(set(self.symbols('Empty.pas')), {'Empty'})
+
+    def test_native_statement_references_use_the_selected_target(self):
+        self.assertEqual(set(self.symbols('ConditionalStatements.pas')), {'Selected64'})
+        self.assertTrue(self.symbols('ConditionalStatements.pas')['Selected64']['sourceSpans'])
 
     def test_successful_package_is_not_reparsed_for_other_platforms(self):
         row = self.rows['PackageRoot.pas']
@@ -134,7 +159,7 @@ class ASTCoverageTest(unittest.TestCase):
 
     def test_standalone_routines_retain_implementation_and_original_lines(self):
         row = self.rows['RoutineFragments.pas']
-        self.assertEqual(row['full_mode'], 'fragment-routines')
+        self.assertEqual(row['full_mode'], 'fragment-implementation')
         symbols = self.symbols('RoutineFragments.pas')
         self.assertIn('Compute', symbols)
         self.assertIn('Reset', symbols)
@@ -142,6 +167,53 @@ class ASTCoverageTest(unittest.TestCase):
         self.assertEqual(symbols['Compute']['line'], 1)
         self.assertEqual(symbols['Reset']['line'], 4)
         self.assertNotIn('__lookup_fragment', symbols['Compute']['content'])
+
+    def test_native_fragments_have_physical_ranges_and_no_fake_module(self):
+        row = self.rows['DeclarationFragment.pas']
+        self.assertEqual(row['full_mode'], 'fragment-interface')
+        symbols = self.symbols('DeclarationFragment.pas')
+        self.assertEqual(set(symbols), {'Caption', 'TFragment', 'Apply'})
+        source = (self.root / 'DeclarationFragment.pas').read_bytes().decode('utf-8')
+        for name, symbol in symbols.items():
+            span = symbol['selectionSpan']
+            encoded = source.encode('utf-16-le')
+            self.assertEqual(encoded[span['startOffset']*2:span['endOffset']*2].decode('utf-16-le'), name)
+            self.assertTrue(symbol['sourceSpans'])
+
+    def test_empty_fragment_ast_is_distinct_from_parse_failure(self):
+        for filename in ('NoSymbols.pas', 'DirectiveFragment.pas'):
+            row = self.rows[filename]
+            self.assertEqual(row['full_count'], 0)
+            self.assertTrue(row['full_mode'].endswith('-empty'))
+            self.assertEqual(row['full_error'], '')
+        self.assertEqual(self.rows['InvalidFragment.pas']['full_mode'], 'failed')
+
+    def test_deep_expression_scope_and_extraction_do_not_crash(self):
+        row = self.rows['Deep.pas']
+        self.assertEqual(row['full_mode'], 'full')
+        self.assertEqual(set(self.symbols('Deep.pas')), {'Deep', 'Combined'})
+        self.assertEqual(self.symbols('Deep.pas')['Combined']['content'].count("'x'"), 5001)
+
+    def test_exported_class_method_retains_full_implementation(self):
+        row = self.rows['Exported.pas']
+        self.assertEqual(row['full_mode'], 'full')
+        methods = [s for s in row['full_symbols'] if s['name'].split('.')[-1] == 'Apply']
+        self.assertEqual({s['declaration'] for s in methods}, {False, True})
+
+    def test_unsupported_character_prefix_has_a_source_diagnostic(self):
+        row = self.rows['BadCharacter.pas']
+        self.assertEqual(row['full_mode'], 'failed')
+        self.assertIn('InvalidCharString', row['full_original_error'])
+        self.assertNotIn('Assertion', row['full_original_error'])
+
+    def test_object_members_and_writable_casts_retain_implementation(self):
+        for filename in ('ObjectMembers.pas', 'StringCasts.pas'):
+            self.assertEqual(self.rows[filename]['full_mode'], 'full')
+            methods = [s for s in self.rows[filename]['full_symbols']
+                       if s['name'].split('.')[-1] == 'Apply']
+            self.assertEqual({s['declaration'] for s in methods}, {False, True})
+        self.assertIn('Flag', self.symbols('ObjectMembers.pas'))
+        self.assertIn('TNested', self.symbols('ObjectMembers.pas'))
 
     def test_batch_processor_can_be_reused_and_destroyed(self):
         report = self.root / 'batch.json'

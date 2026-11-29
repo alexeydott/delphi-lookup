@@ -74,6 +74,30 @@ class ContextTests(unittest.TestCase):
         with closing(sqlite3.connect(self.db)) as conn:
             return {row[0] for row in conn.execute('SELECT name FROM symbols')}
 
+    def test_native_fragments_keep_selected_context_and_include_ownership(self):
+        fragment = self.root / 'Declarations.pas'
+        fragment.write_text('{$I flags.inc}\n{$IFDEF PROJECT_FLAG}{$IFDEF FROM_SELECTED_INCLUDE}\n'
+            'const FragmentValue = 7;\n{$ENDIF}{$ENDIF}', encoding='utf-8')
+        self.files.append(fragment)
+        statements = self.root / 'Statements.pas'
+        statements.write_text('{$IFDEF PROJECT_FLAG}{$IFDEF WIN32}Selected32:=1;'
+            '{$ELSE}Selected64:=2;{$ENDIF}{$ENDIF}', encoding='utf-8')
+        self.files.append(statements)
+        self.run_index(self.context())
+        self.assertIn('Selected32', self.names())
+        self.assertNotIn('Selected64', self.names())
+        with closing(sqlite3.connect(self.db)) as conn:
+            row = conn.execute("SELECT file_path,content,selection_span FROM symbols WHERE name='FragmentValue'").fetchone()
+            self.assertIsNotNone(row)
+            self.assertEqual(Path(row[0]), fragment)
+            self.assertIn('FragmentValue = 7', row[1])
+            self.assertEqual(json.loads(row[2])['start']['line'], 2)
+        config = copy.deepcopy(self.config)
+        config['settings']['dccOptions'] = config['settings']['dccOptions'].replace('-DPROJECT_FLAG', '')
+        self.run_index(self.context(config))
+        self.assertNotIn('FragmentValue', self.names())
+        self.assertNotIn('Selected32', self.names())
+
     def test_target_change_replaces_all_conditional_symbols(self):
         win32 = self.context()
         self.assertIn('DCC', win32.data['defines'])

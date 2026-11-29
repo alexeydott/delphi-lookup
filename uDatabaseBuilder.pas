@@ -2568,7 +2568,8 @@ const
   ///   6: target-size conditionals, bounded recovery and complete owner refresh
   ///   7: distinct same-line declarations, overloads and local scopes
   ///   8: native full-text file fallback with owner/hash lifecycle
-  INDEX_FORMAT = 8;
+  ///   9: strict native fragments and identifier/expression validation
+  INDEX_FORMAT = 9;
 
 class procedure TDatabaseBuilder.MigrateIndexFormat(AConnection: TFDConnection);
 var

@@ -47,6 +47,7 @@ try {
         Copy-Item "$repo\docs\SCOPE-GRAPH.md" "$InstallDir\docs" -Force
         Copy-Item "$repo\docs\MEMORY.md" "$InstallDir\docs" -Force
         Copy-Item "$repo\docs\INDEX-UPDATE.md" "$InstallDir\docs" -Force
+        Copy-Item "$repo\docs\AST-COVERAGE.md" "$InstallDir\docs" -Force
         New-Item -ItemType Directory -Force "$InstallDir\DelphiAST" | Out-Null
         Copy-Item "$repo\DelphiAST\SOURCE-RANGES.md" "$InstallDir\DelphiAST" -Force
         Copy-Item "$repo\DelphiAST\SCOPE-GRAPH.md" "$InstallDir\DelphiAST" -Force

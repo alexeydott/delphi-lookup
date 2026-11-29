@@ -4,6 +4,43 @@ All notable changes to delphi-lookup will be documented in this file.
 
 ## 2026-11-29 — Fork updates
 
+- Index old-style object constants, nested types and class members, with distinct method/property
+  AST nodes, declaration names and physical ranges for navigation.
+- Expand anonymized validation to 72,304 unique Pascal inputs (approximately
+  1.95 GB raw source); retain only aggregate evidence in published documentation.
+- Increase inputs with indexable AST declarations/references from 55,065 to 56,324
+  on the selected mixed corpus, preserving explicit diagnostics/full-text fallback
+  for symbol-free fragments, unsupported syntax and missing context.
+- Reduce parser/extraction memory in a separate anonymous 100,000-element typed
+  constant: approximately 34% lower working set and 36% lower sampled private
+  bytes, with comparable runtime. These are separate from SQL/native LSP metrics.
+- Preserve writable string-type casts and empty immediate anonymous-method calls
+  while tightening malformed identifier/expression diagnostics.
+- Retain handwritten implementation/binding units during curated selection;
+  generated-copy exclusion requires header evidence rather than a filename suffix.
+- Report selected input totals, actual PAS counts, per-extension counts and raw
+  bytes separately in multi-extension inventories.
+- Parse compiler-supported exported class methods without losing their declarations
+  or implementation bodies.
+- Recover native declaration and statement fragments with original UTF-16 ranges,
+  include provenance and the selected project context, without synthetic modules.
+- Distinguish parsed fragments without indexable symbols from parser failures while
+  retaining owner-tracked full-text coverage for both.
+- Preserve native statement-fragment assignment references and physical UTF-16
+  name selections without treating them as declarations or using synthetic ranges.
+- Reject invalid identifiers and missing expression operands with syntax diagnostics
+  instead of internal AST stack errors. Content format 9 refreshes older hashes.
+- Diagnose malformed character-code prefixes, empty grouped expressions and
+  invalid expression arity; release rejected temporary expression clones.
+- Add compact per-file AST diagnostics and explicit context probes to the local
+  coverage utility; detailed source diagnostics are opt-in local artifacts.
+- Avoid building full fragment trees only to reject their missing module headers;
+  preserve valid empty control-flow statements during strict expression checks.
+- Release completed parser source markers and transfer large typed-constant
+  subtrees without temporary deep copies; retain progress in silent lookahead.
+- Traverse scope graphs and index extraction iteratively so long valid expression
+  chains cannot exhaust their recursive call stacks. Preserve lexical order,
+  declaration identity, scope context and include-file provenance.
 - Support selectable `.pas`, `.inc`, `.dpr`, `.dpk`, `.lpr` and `.pp` inputs in
   full/incremental CLI scans and curated updates; default to `.pas`.
 - Index program/library/package declarations with matching LSP symbol kinds and

@@ -1,0 +1,37 @@
+# Integrated upstream changes
+
+DelphiAST is a pinned submodule of the maintained
+[DelphiAST fork](https://github.com/alexeydott/DelphiAST).
+Its [integration notes](DelphiAST/UPSTREAM.md) document implemented contributions,
+attribution and local adaptations. This file lists integrations already used by
+delphi-lookup.
+
+- Apply one selected IDE/project context to defines, compiler values, platform
+  and include/search paths throughout indexing.
+- Store physical UTF-16 source ranges, include provenance and declaration-name
+  selections for indexed navigation.
+- Build optional portable lexical scope/import graphs for indexed candidates.
+- Use bounded per-run string reuse and release extraction/range scratch state
+  between source inputs.
+- Recover explicit native declaration and statement fragments without synthetic
+  module names or shifted source ranges; preserve the selected project context.
+- Distinguish parsed fragments without indexable symbols from syntax failures,
+  retaining explicit full-text file coverage for both.
+- Validate identifier and expression boundaries, preserve legal empty statements
+  and keep speculative lookahead moving on mismatches.
+- Preserve writable string-type casts, namespace-qualified types and empty
+  immediate anonymous-method calls while rejecting malformed operands.
+- Parse compiler-supported `export` directives on class methods without losing
+  declaration or implementation extraction.
+- Parse old-style object constants, nested types and class members, retaining method/property
+  nodes, declaration names and physical ranges for extraction and scope graphs.
+- Check module headers before constructing fragment trees, release completed
+  source markers and transfer typed constant subtrees to their final owner
+  without a temporary deep copy.
+- Traverse scope graphs and symbol extraction iteratively, preserving lexical
+  order and context without recursive stack exhaustion on long expressions.
+
+Index content format 9 invalidates older cached hashes for these content changes.
+Native DelphiLSP remains responsible for compiler semantics; the index provides
+approximate navigation candidates and does not imply compatibility with every
+Pascal dialect.

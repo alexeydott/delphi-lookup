@@ -37,6 +37,30 @@ def sha(path):
     with open(path, 'rb') as source:
         return hashlib.file_digest(source, 'sha256').hexdigest()
 
+
+def is_generated_copy(path):
+    """A binding/implementation filename alone does not establish generation."""
+    path = Path(path)
+    if not (path.name.lower().endswith(('_tlb.pas', '_impl.pas')) or '.generated.' in path.name.lower()):
+        return False
+    with path.open('rb') as source:
+        header = source.read(32768)
+    if header.startswith((b'\xff\xfe', b'\xfe\xff')):
+        text = header.decode('utf-16', errors='replace')
+    else:
+        try:
+            text = header.decode('utf-8-sig')
+        except UnicodeDecodeError:
+            text = header.decode('mbcs', errors='replace')
+    comment = r'(?:\{.*?\}|\(\*.*?\*\)|//[^\r\n]*)'
+    prefix = re.match(r'\s*(?:' + comment + r'\s*)*(?:unit\b[^;]*;\s*)?(?:'
+        + comment + r'\s*)*', text, re.I | re.S).group()
+    return bool(re.search(
+        r'automatically (?:generated|created)|auto[- ]generated|generated (?:by|from)'
+        r'|(?:do not|don\x27t) (?:edit|modify|change) (?:this (?:file|unit)|it)'
+        r'|this (?:file|unit) (?:is|was) generated'
+        r'|(?:сгенерирован\w*|создан\w*)\s+автоматически', prefix, re.I))
+
 def write_json(path, value):
     temp = path.with_suffix(path.suffix + '.tmp')
     temp.write_text(json.dumps(value, ensure_ascii=False, indent=2), encoding='utf-8')
@@ -177,8 +201,8 @@ def prepare(extensions=('.pas',)):
                     reason = 'duplicate_path'
                 elif BACKUP_FILE.search(name):
                     reason = 'backup_filename'
-                elif name.lower().endswith(('_tlb.pas', '_impl.pas')):
-                    reason = 'generated_type_library'
+                elif is_generated_copy(path):
+                    reason = 'generated_copy'
                 seen_paths.add(key(path))
                 if reason:
                     excluded.append({'path': path, 'reason': reason})
@@ -205,7 +229,10 @@ def prepare(extensions=('.pas',)):
     manifest.write_text('\n'.join(selected) + '\n', encoding='utf-8')
     write_json(STATE / 'roots.json', roots)
     write_json(STATE / 'excluded.json', excluded)
-    summary = {'roots': len(roots), 'selected_pas': len(selected),
+    per_extension = Counter(Path(path).suffix.lower() for path in selected)
+    summary = {'roots': len(roots), 'selected_files': len(selected),
+        'selected_pas': per_extension['.pas'], 'selected_by_extension': dict(per_extension),
+        'selected_bytes': sum(Path(path).stat().st_size for path in selected),
         'excluded': dict(Counter(item['reason'] for item in excluded)),
         'per_root': {r['path']: len(r['files']) for r in roots}}
     write_json(STATE / 'inventory.json', summary)

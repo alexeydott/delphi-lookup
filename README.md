@@ -23,6 +23,21 @@ Select additional Pascal inputs with `--extensions pas,inc,dpr,dpk,lpr,pp`.
 Programs, libraries and packages have module declarations and matching LSP kinds;
 unsupported dialects and include fragments remain searchable through explicit
 full-text fallbacks. Hidden, backup and generated copies are excluded by default.
+Curated selection requires generation evidence in a binding/implementation header;
+handwritten `_impl.pas` and `_tlb.pas` files are retained and SHA-256 deduplicated.
+
+Native fragment recovery extracts standalone interface/implementation declarations
+and statements without synthetic module names or shifted UTF-16 source ranges.
+Selected project defines and include paths remain in effect. Diagnostics distinguish
+successfully parsed fragments without indexable symbols from parsing failures;
+both retain full-text coverage. Invalid identifier tokens and missing operands
+produce syntax diagnostics rather than internal AST stack failures.
+Early module-header validation avoids building and discarding large fragment ASTs
+before recovery. Legal empty control-flow bodies remain supported.
+Strict checks also preserve writable string-type casts, namespace-qualified
+types and empty immediate anonymous-method calls.
+Old-style `object` types retain nested constants/types, class members and distinct
+method/property nodes, including declaration names and physical ranges for indexed navigation.
 
 Type declarations support aliases that shadow predefined string names, including routine-local declarations.
 
@@ -46,11 +61,42 @@ released range-tracking scratch data and independent AST/clone lifetimes.
 
 ## CHANGELOG
 
+Implemented parser integrations and their provenance are listed in [UPSTREAM.md](UPSTREAM.md).
+
 ### 2026-11-29 — Fork updates
+
+- Recover native declaration and statement fragments with physical UTF-16 ranges
+  and project context; distinguish parsed fragments without indexable symbols.
+- Parse exported class methods and validate identifiers/missing operands while
+  preserving legal empty statements and lookahead progress.
+- Traverse scope graphs and symbol extraction iteratively for long expression
+  chains, preserving lexical order and include provenance.
+- Reject absent module headers before building fragment trees; release completed
+  source markers and transfer typed constant subtrees without temporary deep copies.
+- Refresh older index hashes through content format 9. See [coverage diagnostics](docs/AST-COVERAGE.md).
 
 #### Performance and validation scale (anonymized)
 
-- A **2026-11-29** inventory of the source trees used for validation contains
+- The expanded **2026-11-29** parser/extraction audit covers **72,304 unique inputs**,
+  **1,948,960,099 raw bytes (approximately 1.95 GB)** across `.pas`, `.inc`, `.dpr`,
+  `.dpk`, `.lpr` and `.pp`. Selection excludes hidden entries, backups, confirmed
+  generated copies and exact SHA-256 duplicates, while retaining distinct library
+  versions and platform subtrees. Handwritten binding/implementation filenames
+  alone do not trigger exclusion. Reached include contents can add parsing work.
+  The selected count includes **35,156 `.pas` files** after deduplication.
+  The complete audit has no process crashes, audit timeouts or internal
+  stack/assertion diagnostics. This mixed corpus includes unsupported dialects,
+  context-dependent fragments and invalid fixtures; see [coverage interpretation](docs/AST-COVERAGE.md).
+  Inputs yielding indexable AST declarations/references increased from **55,065
+  to 56,324** on the same selected corpus. This measures extraction coverage,
+  including recovered interfaces/fragments, rather than complete compiler parsing.
+- An independent anonymous **100,000-element typed-constant** example reduced
+  parser/extraction peak working set from approximately **135 MB to 89 MB (34%)**
+  and sampled private bytes from **128 MB to 83 MB (36%)**, with comparable run
+  time. Builds alternate in fresh processes, with one warm-up per build and
+  medians of three measured runs, sampled every 10 ms. Completed source markers
+  and temporary typed-constant copies account for the removed allocations.
+- The earlier PAS-only inventory used for the staged measurements below contains
   **38,076 regular `.pas` files (approximately 1.6 GB)** before filtering,
   without following symbolic links or directory junctions. The timed full and
   unchanged incremental passes used a **filtered subset of 23,742 `.pas` files

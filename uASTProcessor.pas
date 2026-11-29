@@ -123,6 +123,7 @@ type
     FLastFullParseError: string;
     FLastParseAttempts: Integer;
     FFragmentMode: Boolean;
+    FNativeStatementFragment: Boolean;
     FContext: TPasParserContext;
     FCurrentSection: TCurrentSection;
     FMethodDeclarations: TDictionary<string, TCodeChunk>; // To store declarations for linking
@@ -152,7 +153,8 @@ type
 
     function TryParseContent(const AContent, AFilePath: string; out AChunks: TCodeChunkList;
       AInterfaceOnly: Boolean = False; AUseDefines: Boolean = True;
-      const AOriginalContent: string = ''; AWin32: Boolean = False): Boolean;
+      const AOriginalContent: string = ''; AWin32: Boolean = False;
+      AFragmentKind: TPasFragmentKind = pfNone): Boolean;
     function TrySourceFragments(const AContent, AFilePath: string; out AChunks: TCodeChunkList): Boolean;
 
   public
@@ -803,9 +805,18 @@ end;
 
 procedure TASTProcessor.ProcessNode(Node: TSyntaxNode; const FileName, SourceCode: string;
   Comments: TObjectList<TCommentNode>; Chunks: TCodeChunkList);
+type
+  TProcessFrame = record
+    Node: TSyntaxNode;
+    FileName: string;
+  end;
+var Pending: TStack<TProcessFrame>; Current: TProcessFrame;
+
+procedure Visit(Node: TSyntaxNode; const FileName: string);
 var
   I: Integer;
   Origin: string;
+  Frame: TProcessFrame;
 begin
   if not Assigned(Node) then
     Exit;
@@ -862,7 +873,7 @@ begin
     ntVariable:
       ProcessVarNode(Node, Origin, SourceCode, Comments, Chunks);
     ntAssign:
-      if FFragmentMode then
+      if FFragmentMode or FNativeStatementFragment then
       begin
         var LHS := Node.FindNode([ntLHS, ntIdentifier]);
         if Assigned(LHS) then
@@ -876,19 +887,37 @@ begin
           Reference.EndLine := Node.Line;
           Reference.Content := ExtractNodeContent(Node, SourceCode);
           Reference.IsDeclaration := False;
+          ApplyNodeSource(Reference,Node);
+          if not FFragmentMode and LHS.SelectionSpan.IsValid then
+          begin
+            var Selection := SourceSpanJSON(LHS.SelectionSpan);
+            try Reference.SelectionSpanJSON := Selection.ToJSON;
+            finally Selection.Free; end;
+            Reference.FileName := LHS.SelectionSpan.FileName;
+            Reference.StartLine := LHS.SelectionSpan.StartLine+1;
+          end;
           Chunks.Add(Reference);
         end;
       end;
   end;
 
-  // Recursively process child nodes
-  for I := 0 to Length(Node.ChildNodes) - 1 do
-    ProcessNode(Node.ChildNodes[I], Origin, SourceCode, Comments, Chunks);
+  Frame.FileName := Origin;
+  for I := Integer(Node.ChildCount) - 1 downto 0 do
+  begin Frame.Node:=Node.ChildNode[I]; Pending.Push(Frame); end;
+end;
+
+begin
+  Pending:=TStack<TProcessFrame>.Create;
+  try
+    Current.Node:=Node; Current.FileName:=FileName; Pending.Push(Current);
+    while Pending.Count>0 do
+    begin Current:=Pending.Pop; Visit(Current.Node,Current.FileName); end;
+  finally Pending.Free; end;
 end;
 
 function TASTProcessor.TryParseContent(const AContent, AFilePath: string;
   out AChunks: TCodeChunkList; AInterfaceOnly: Boolean; AUseDefines: Boolean;
-  const AOriginalContent: string; AWin32: Boolean): Boolean;
+  const AOriginalContent: string; AWin32: Boolean; AFragmentKind: TPasFragmentKind): Boolean;
 var
   J: Integer;
   Builder: TPasSyntaxTreeBuilder;
@@ -928,7 +957,11 @@ begin
       end;
       Builder.UseDefines := AUseDefines;
       Builder.InterfaceOnly := AInterfaceOnly;
+      Builder.FragmentKind := AFragmentKind;
+      FNativeStatementFragment := AFragmentKind = pfStatements;
       FCurrentSection := csInterface;
+      if AFragmentKind in [pfImplementationDeclarations, pfStatements] then
+        FCurrentSection := csImplementation;
 
       try
         SyntaxTree := Builder.Run(StringStream, AFilePath);
@@ -986,6 +1019,11 @@ begin
           Result := True;
           if AInterfaceOnly then FLastParseMode := 'interface'
           else FLastParseMode := 'full';
+          case AFragmentKind of
+            pfInterfaceDeclarations: FLastParseMode := 'fragment-interface';
+            pfImplementationDeclarations: FLastParseMode := 'fragment-implementation';
+            pfStatements: FLastParseMode := 'fragment-statements';
+          end;
           FLastParseError := '';
         finally
           SyntaxTree.Free;
@@ -1004,6 +1042,7 @@ begin
       StringStream.Free;
     end;
   finally
+    FNativeStatementFragment := False;
     Builder.Free;
     TempChunks.Free; // Free if still owned (parse failed)
   end;
@@ -1069,12 +1108,34 @@ end;
 function TASTProcessor.TrySourceFragments(const AContent, AFilePath: string;
   out AChunks: TCodeChunkList): Boolean;
 var
-  Masked, Prefix, Wrapped: string;
+  Masked, Prefix, Wrapped, EmptyMode: string;
   Matches: TMatchCollection;
   FragmentChunks: TCodeChunkList;
 begin
   Result := False;
   AChunks := TCodeChunkList.Create;
+  EmptyMode := '';
+  // Parse native fragment contexts without synthetic headers or shifted ranges.
+  // Unknown tokens are rejected; this does not relax complete-module parsing.
+  for var Kind := pfInterfaceDeclarations to pfStatements do
+    if TryParseContent(AContent, AFilePath, FragmentChunks, False, True,
+      AContent, False, Kind) then
+    begin
+      if FragmentChunks.Count > 0 then
+      begin
+        AChunks.Free;
+        AChunks := FragmentChunks;
+        Exit(True);
+      end;
+      if EmptyMode = '' then EmptyMode := FLastParseMode + '-empty';
+      FragmentChunks.Free;
+    end;
+  if Assigned(FContext) then
+  begin
+    if EmptyMode <> '' then
+    begin FLastParseMode := EmptyMode; FLastParseError := ''; Exit(True); end;
+    Exit(False);
+  end;
   Masked := MaskSourceComments(AContent);
   FFragmentMode := True;
   try
@@ -1119,7 +1180,10 @@ begin
       AChunks := FragmentChunks;
       FLastParseMode := 'fragment-statements';
       Result := AChunks.Count > 0;
+      if not Result and (EmptyMode = '') then EmptyMode := 'fragment-statements-empty';
     end;
+    if not Result and (EmptyMode <> '') then
+    begin FLastParseMode := EmptyMode; FLastParseError := ''; Result := True; end;
   finally
     FFragmentMode := False;
   end;
@@ -1192,9 +1256,9 @@ begin
     Exit(Best);
   end;
   Best.Free;
-  if not Assigned(FContext) and TrySourceFragments(AParsedFile.Content, AParsedFile.FilePath, Result) then
+  if TrySourceFragments(AParsedFile.Content, AParsedFile.FilePath, Result) then
   begin
-    FLastParseError := FirstError;
+    FLastParseError := '';
     Exit;
   end;
   if Result = nil then Result := TCodeChunkList.Create;

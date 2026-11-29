@@ -209,11 +209,17 @@ source snapshots and context. Reindex saved changes to refresh the graph.
 Unsupported or unavailable graph dependencies use the existing flat fallback;
 native DelphiLSP remains the semantic authority. See docs/SCOPE-GRAPH.md.
 
-Index content format 8 invalidates older hashes for target-size conditionals,
-bounded recovery, complete owner replacement, distinct same-line declarations
-and owner-tracked full-text fallback files.
+Index content format 9 invalidates older hashes for target-size conditionals,
+bounded recovery, complete owner replacement, distinct same-line declarations,
+owner-tracked full-text fallback files and strict native fragment recovery.
 Names and line numbers are not declaration identities. Refresh existing databases
 after installing the updated indexer.
+
+Native fragments preserve physical UTF-16 ranges without synthetic module names.
+Parsed `-empty` diagnostic modes contain no indexable symbols and retain full-text
+file coverage. Distinguish these from `failed` parsing and from unsupported source
+languages or missing project context. Keep per-file diagnostics private; see
+docs/AST-COVERAGE.md. Assignment references remain references, not declarations.
 
 ### Parser memory profiling
 
