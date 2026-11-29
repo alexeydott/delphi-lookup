@@ -51,3 +51,6 @@ the old live database remains available. Inspect `local-index\progress.json`,
 Source lists, logs, databases and reports contain private paths and code. Keep
 them outside version control. Context-bound project/worktree databases use the
 separate [selected IDE/project workflow](INDEX-CONTEXT.md).
+
+After grammar or source-range fixes in a parser upgrade, use a full refresh to
+replace prior fallback records and stored ranges, even when source files did not change.

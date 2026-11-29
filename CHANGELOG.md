@@ -4,6 +4,7 @@ All notable changes to delphi-lookup will be documented in this file.
 
 ## 2026-11-29 — Fork updates
 
+- Parse local type aliases that shadow predefined string names, preserving implementation extraction in compatibility units.
 - Release source-span and project-sort comparers during repeated parsing, including empty and singleton lists.
 - Prevent parser stack exhaustion on long compiler-directive runs and retain full implementation extraction.
 
