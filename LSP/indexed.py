@@ -13,6 +13,7 @@ KINDS = {'field': 8, 'parameter': 13, 'typeparam': 26, 'typedecl': 26,
          'record': 23, 'type': 26, 'unit': 2,
          'procedure': 12, 'function': 12, 'constructor': 9, 'destructor': 6,
          'property': 7, 'const': 14, 'resourcestring': 14, 'var': 13,
+         'program': 2, 'library': 2, 'package': 4,
          'method_implementation': 6, 'reference': 13, 'file': 1}
 
 

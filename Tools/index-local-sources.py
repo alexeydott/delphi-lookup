@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import sqlite3
+import stat
 import subprocess
 import time
 from collections import Counter
@@ -20,11 +21,17 @@ EXCLUDED_DIRS = {'.git', '.svn', '.hg', '__history', '__recovery', 'backup',
     'release', '__dcu_cache', '.vs', '.idea', 'node_modules', '$recycle.bin'}
 BACKUP_DIR = re.compile(r'^(?:backup|backups|bak|old|archive)(?:[-_. ].*)?$', re.I)
 BACKUP_FILE = re.compile(
-    r'(?:[._ -](?:bak|backup|old|orig|save|copy|копия)(?:[._ -]?\d+)?|\s*\(\d+\))\.pas$'
+    r'(?:[._ -](?:bak|backup|old|orig|save|copy|копия)(?:[._ -]?\d+)?|\s*\(\d+\))\.(?:pas|inc|dpr|dpk|lpr|pp)$'
     r'|^(?:copy of |копия |~)', re.I)
 
 def key(path):
     return os.path.normcase(os.path.abspath(path))
+
+
+def hidden(path):
+    path = Path(path)
+    return path.name.startswith('.') or bool(getattr(path.stat(follow_symlinks=False),
+        'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_HIDDEN)
 
 def sha(path):
     with open(path, 'rb') as source:
@@ -112,7 +119,10 @@ def add_file_fallbacks(database, roots):
         all_fallbacks = [row[0] for row in connection.execute("SELECT file_path FROM symbols WHERE type='file'")]
     return all_fallbacks
 
-def prepare():
+def prepare(extensions=('.pas',)):
+    extensions = {'.' + value.lstrip('.').lower() for value in extensions}
+    if not extensions or not extensions <= {'.pas', '.inc', '.dpr', '.dpk', '.lpr', '.pp'}:
+        raise ValueError('Unsupported Pascal source extensions')
     STATE.mkdir(parents=True, exist_ok=True)
     roots, excluded, seen_paths = [], [], set()
     preferred_units = {}
@@ -151,17 +161,19 @@ def prepare():
                 continue
             for name in dirs[:]:
                 child = Path(folder) / name
-                if name.lower() in EXCLUDED_DIRS or BACKUP_DIR.match(name) or child.is_junction() or child.is_symlink():
+                if hidden(child) or name.lower() in EXCLUDED_DIRS or BACKUP_DIR.match(name) or child.is_junction() or child.is_symlink():
                     excluded.append({'path': str(child), 'reason': 'backup_build_or_link_directory'})
                     dirs.remove(name)
             for name in sorted(files, key=str.casefold):
-                if not name.lower().endswith('.pas'):
+                if Path(name).suffix.lower() not in extensions:
                     continue
                 path = str(Path(folder) / name)
                 devexpress23 = 'devexpress\\dxvcl23\\' in path.lower()
                 devexpress25 = 'devexpress\\dxvcl25\\' in path.lower()
                 reason = None
-                if key(path) in seen_paths:
+                if hidden(path):
+                    reason = 'hidden_source'
+                elif key(path) in seen_paths:
                     reason = 'duplicate_path'
                 elif BACKUP_FILE.search(name):
                     reason = 'backup_filename'
@@ -282,7 +294,7 @@ def publish_working(roots, progress):
     progress['status'] = 'completed'
     progress['finished'] = time.strftime('%Y-%m-%d %H:%M:%S')
 
-def run(roots, manifest, force=False):
+def run(roots, manifest, force=False, extensions=('.pas',)):
     env = os.environ.copy()
     env['DELPHI_LOOKUP_FILE_LIST'] = str(manifest)
     progress = {'started': time.strftime('%Y-%m-%d %H:%M:%S'), 'completed': [], 'status': 'running'}
@@ -299,10 +311,11 @@ def run(roots, manifest, force=False):
             progress['current'] = root['path']
             write_json(STATE / 'progress.json', progress)
             log = STATE / f'{i:02d}-{Path(root["path"]).parent.name}-{Path(root["path"]).name}.log'
-            print(f'[{i}/{len(roots)}] {root["path"]}: {len(root["files"])} PAS', flush=True)
+            print(f'[{i}/{len(roots)}] {root["path"]}: {len(root["files"])} sources', flush=True)
             with log.open('w', encoding='utf-8') as output:
                 command = [str(INSTALL / 'delphi-indexer.exe'), root['path'],
-                    '--database', str(working_db), '--category', root['category']]
+                    '--database', str(working_db), '--category', root['category'],
+                    '--extensions', ','.join(extensions)]
                 if force:
                     command.append('--force')
                 result = subprocess.run(command, env=env, cwd=INSTALL,
@@ -325,6 +338,7 @@ def main():
                         help='Private source roots JSON (default: local-index/sources.json)')
     parser.add_argument('--inventory-only', action='store_true')
     parser.add_argument('--force', action='store_true', help='Full parse with per-buffer checkpoints')
+    parser.add_argument('--extensions', default='pas', help='Comma-separated Pascal source suffixes (default pas)')
     args = parser.parse_args()
     ROOTS = load_roots(args.config)
     STATE.mkdir(parents=True, exist_ok=True)
@@ -338,9 +352,10 @@ def main():
         except OSError:
             raise RuntimeError('Another local index update is already running') from None
         try:
-            selected_roots, selected_manifest = prepare()
+            extensions = args.extensions.split(',')
+            selected_roots, selected_manifest = prepare(extensions)
             if not args.inventory_only:
-                run(selected_roots, selected_manifest, args.force)
+                run(selected_roots, selected_manifest, args.force, extensions)
         finally:
             lock.seek(0)
             msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)

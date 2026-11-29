@@ -18,6 +18,7 @@ uses
   System.Classes,
   System.IOUtils,
   System.Diagnostics,
+  System.JSON,
   System.Generics.Collections,
   Data.DB,
   FireDAC.Comp.Client,
@@ -31,6 +32,7 @@ uses
   uDatabaseConnection in 'uDatabaseConnection.pas',
   uConfig in 'uConfig.pas',
   uFolderScanner in 'uFolderScanner.pas',
+  uIndexFileFilter in 'uIndexFileFilter.pas',
   uParallelFolderScanner in 'uParallelFolderScanner.pas',
   uIndexContext in 'uIndexContext.pas',
   uASTProcessor in 'uASTProcessor.pas',
@@ -103,6 +105,7 @@ var
   // Hybrid processing mode (process in batches, save incrementally)
   UseHybridMode: Boolean;
   ChunkBufferSize: Integer;  // Number of chunks before flush (default: 500)
+  MetricsFile: string;
 
   // Reranker configuration (for delphi-lookup, but loaded here for consistency)
   RerankerProvider: string;
@@ -147,6 +150,9 @@ begin
   WriteLn('  --reindex-all        : Reindex all registered folders (uses stored category)');
   WriteLn('  --index-context FILE : Resolved IDE/project context (requires a dedicated --database)');
   WriteLn('  --force              : Force full reindex (ignore timestamps/hashes)');
+  WriteLn('  --all-sources        : Include normally excluded PAS; keep manifest/link boundaries');
+  WriteLn('  --extensions <list>  : Source suffixes (default pas; supports inc,dpr,dpk,lpr,pp)');
+  WriteLn('  --metrics-file <json>: Full streaming pass timing counters (requires --force)');
   WriteLn('  --buffer-size <n>    : Chunks before checkpoint (default: 500)');
   WriteLn('  --legacy             : Use legacy mode (all in memory, then save)');
   WriteLn('  --type <val>         : Content type (default: code)');
@@ -565,7 +571,12 @@ begin
 
   // Boolean flags
   ForceFullReindex := PM.HasParameter('force');
+  SetScanExcludedSources(PM.HasParameter('all-sources'));
+  SetSourceExtensions(PM.GetParameter('extensions', 'pas'));
   UseHybridMode := not PM.HasParameter('legacy');
+  MetricsFile := PM.GetParameter('metrics-file', '');
+  if (MetricsFile <> '') and (not ForceFullReindex or not UseHybridMode) then
+    raise EArgumentException.Create('--metrics-file requires --force without --legacy');
   DryRun := PM.HasParameter('dry-run');
 
   // Reranker (for consistency, loaded but not used by indexer)
@@ -1207,6 +1218,11 @@ var
   SkippedCount: Integer;
 begin
   TotalStopwatch := TStopwatch.StartNew;
+  ParsedFiles := nil;
+  FilesToProcess := nil;
+  CodeChunks := nil;
+  Embeddings := nil;
+  try
 
   WriteLn('Pascal Code Index Builder');
   WriteLn('=========================');
@@ -1221,6 +1237,7 @@ begin
   FolderScanner := TFolderScanner.Create(True);
   try
     ParsedFiles := FolderScanner.ScanFolder(FolderPath);
+    ParsedFiles.OwnsObjects := True;
     Step1Ms := Stopwatch.ElapsedMilliseconds;
     WriteLn(Format('  Scanned %d files in %d ms', [ParsedFiles.Count, Step1Ms]));
   finally
@@ -1252,8 +1269,6 @@ begin
       WriteLn;
       WriteLn('All files are up to date. Nothing to index.');
       WriteLn('Use --force to reindex all files.');
-      ParsedFiles.Free;
-      FilesToProcess.Free;
       Exit;
     end;
   finally
@@ -1267,7 +1282,7 @@ begin
 
   ASTProcessor := TASTProcessor.Create(IndexContext);
   try
-    CodeChunks := ASTProcessor.ProcessFiles(FilesToProcess);
+    CodeChunks := ASTProcessor.ProcessFiles(FilesToProcess, True);
     Step2Ms := Stopwatch.ElapsedMilliseconds;
     WriteLn(Format('  Generated %d code chunks in %d ms', [CodeChunks.Count, Step2Ms]));
   finally
@@ -1311,21 +1326,32 @@ begin
   // end;
 
   // Step 4: Detect embedding dimensions and generate embeddings with Ollama
-  WriteLn('Step 4: Detecting dimensions and generating embeddings with Ollama...');
+  WriteLn('Step 4: Generating optional embeddings...');
   Stopwatch.Reset;
   Stopwatch.Start;
 
-  EmbeddingGenerator := TOllamaEmbeddingGenerator.Create(EmbeddingURL, EmbeddingModel, DEFAULT_BATCH_SIZE);
-  try
-    // Detect dimensions first (one API call)
-    EmbeddingDimensions := EmbeddingGenerator.DetectEmbeddingDimensions;
+  Embeddings := nil;
+  EmbeddingDimensions := 0;
+  if EmbeddingURL <> '' then
+  begin
+    EmbeddingGenerator := TOllamaEmbeddingGenerator.Create(EmbeddingURL, EmbeddingModel, DEFAULT_BATCH_SIZE);
+    try
+      // Detect dimensions first (one API call)
+      EmbeddingDimensions := EmbeddingGenerator.DetectEmbeddingDimensions;
 
-    // Generate all embeddings
-    Embeddings := EmbeddingGenerator.GenerateEmbeddings(CodeChunks);
+      // Generate all embeddings
+      Embeddings := EmbeddingGenerator.GenerateEmbeddings(CodeChunks);
+      Step4Ms := Stopwatch.ElapsedMilliseconds;
+      WriteLn(Format('  Generated %d embeddings in %d ms', [Embeddings.Count, Step4Ms]));
+    finally
+      EmbeddingGenerator.Free;
+    end;
+  end
+  else
+  begin
+    Embeddings := TEmbeddingList.Create;
     Step4Ms := Stopwatch.ElapsedMilliseconds;
-    WriteLn(Format('  Generated %d embeddings in %d ms', [Embeddings.Count, Step4Ms]));
-  finally
-    EmbeddingGenerator.Free;
+    WriteLn('  Embeddings disabled; building an FTS5 index');
   end;
 
   // Step 5: Build self-describing database with sqlite-vec
@@ -1348,7 +1374,7 @@ begin
 
   WriteLn;
   WriteLn('Index building completed successfully!');
-  WriteLn(Format('Database (with vectors): %s', [DatabaseFile]));
+  WriteLn(Format('Database: %s', [DatabaseFile]));
   WriteLn;
   WriteLn('=== Timing Summary ===');
   WriteLn(Format('  Step 1  (Scan files):   %6d ms', [Step1Ms]));
@@ -1360,11 +1386,12 @@ begin
   WriteLn('  -------------------------------');
   WriteLn(Format('  Total time:             %6d ms', [TotalStopwatch.ElapsedMilliseconds]));
 
-  // Cleanup
-  ParsedFiles.Free;
-  FilesToProcess.Free;
-  CodeChunks.Free;
-  Embeddings.Free;
+  finally
+    FilesToProcess.Free;
+    ParsedFiles.Free;
+    CodeChunks.Free;
+    Embeddings.Free;
+  end;
 end;
 
 procedure ProcessFilesHybrid;
@@ -1379,7 +1406,6 @@ var
   FileChunks: TCodeChunkList;
   ChunkBuffer: TCodeChunkList;
   BufferEmbeddings: TEmbeddingList;
-  Chunk: TCodeChunk;
   PendingFiles: TDictionary<string, Integer>;  // Track files pending checkpoint
   PendingFilePath: string;
   TotalStopwatch, Stopwatch: TStopwatch;
@@ -1390,9 +1416,50 @@ var
   ElapsedSec: Double;
   ETASec: Integer;
   FilesPerSec: Double;
+  PhaseWatch: TStopwatch;
+  ReadTicks, ParseTicks, BufferTicks, WriteTicks, CheckpointTicks, ScanTicks: Int64;
+  FallbackFiles, RemovedFiles: Integer;
+  DatabaseAlreadyExisted: Boolean;
+  ParseModes: TDictionary<string,Integer>;
+
+  procedure SaveMetrics;
+  begin
+    if MetricsFile <> '' then
+    begin
+      var Metrics := TJSONObject.Create;
+      try
+        Metrics.AddPair('schemaVersion', TJSONNumber.Create(1));
+        Metrics.AddPair('mode', 'streaming-full');
+        Metrics.AddPair('allSources', TJSONBool.Create(ScanExcludedSources));
+        Metrics.AddPair('extensions', SourceExtensionsText);
+        Metrics.AddPair('filesScanned', TJSONNumber.Create(ParsedFiles.Count));
+        Metrics.AddPair('filesProcessed', TJSONNumber.Create(FilesProcessed));
+        Metrics.AddPair('astChunks', TJSONNumber.Create(TotalChunks - FallbackFiles));
+        Metrics.AddPair('fileFallbacks', TJSONNumber.Create(FallbackFiles));
+        Metrics.AddPair('recordsWritten', TJSONNumber.Create(TotalChunks));
+        Metrics.AddPair('filesRemoved', TJSONNumber.Create(RemovedFiles));
+        Metrics.AddPair('bufferSize', TJSONNumber.Create(ChunkBufferSize));
+        Metrics.AddPair('elapsedSeconds', TJSONNumber.Create(TotalStopwatch.ElapsedTicks / TStopwatch.Frequency));
+        Metrics.AddPair('scanSeconds', TJSONNumber.Create(ScanTicks / TStopwatch.Frequency));
+        Metrics.AddPair('readSeconds', TJSONNumber.Create(ReadTicks / TStopwatch.Frequency));
+        Metrics.AddPair('parseAndExtractSeconds', TJSONNumber.Create(ParseTicks / TStopwatch.Frequency));
+        Metrics.AddPair('bufferSeconds', TJSONNumber.Create(BufferTicks / TStopwatch.Frequency));
+        Metrics.AddPair('writeSeconds', TJSONNumber.Create(WriteTicks / TStopwatch.Frequency));
+        Metrics.AddPair('checkpointAndFinalizeSeconds', TJSONNumber.Create(CheckpointTicks / TStopwatch.Frequency));
+        var Modes := TJSONObject.Create;
+        Metrics.AddPair('parseModes', Modes);
+        if Assigned(ParseModes) then
+          for var Entry in ParseModes do Modes.AddPair(Entry.Key, TJSONNumber.Create(Entry.Value));
+        TFile.WriteAllText(MetricsFile, Metrics.ToJSON, TEncoding.UTF8);
+      finally Metrics.Free; end;
+    end;
+  end;
 begin
   TotalStopwatch := TStopwatch.StartNew;
   StartTime := Now;
+  DatabaseAlreadyExisted := FileExists(DatabaseFile);
+  ReadTicks := 0; ParseTicks := 0; BufferTicks := 0; WriteTicks := 0; CheckpointTicks := 0;
+  FilesProcessed := 0; TotalChunks := 0; FallbackFiles := 0; RemovedFiles := 0; ParseModes := nil;
 
   WriteLn('Pascal Code Index Builder (Hybrid Mode)');
   WriteLn('=======================================');
@@ -1407,6 +1474,7 @@ begin
   FolderScanner := TFolderScanner.Create(True);
   try
     ParsedFiles := FolderScanner.ScanFileNames(FolderPath);
+    ScanTicks := Stopwatch.ElapsedTicks;
     WriteLn(Format('  Scanned %d files in %d ms', [ParsedFiles.Count, Stopwatch.ElapsedMilliseconds]));
   finally
     FolderScanner.Free;
@@ -1431,11 +1499,13 @@ begin
         [FilesToProcess.Count, Stopwatch.ElapsedMilliseconds]));
 
     // If nothing to process, exit early
-    if FilesToProcess.Count = 0 then
+    if (FilesToProcess.Count = 0) and not ForceFullReindex then
     begin
       WriteLn;
       WriteLn('All files are up to date. Nothing to index.');
       WriteLn('Use --force to reindex all files.');
+      TotalStopwatch.Stop;
+      SaveMetrics;
       ParsedFiles.Free;
       FilesToProcess.Free;
       Exit;
@@ -1451,6 +1521,7 @@ begin
   ASTProcessor := TASTProcessor.Create(IndexContext);
   ChunkBuffer := TCodeChunkList.Create;
   PendingFiles := TDictionary<string, Integer>.Create;
+  ParseModes := TDictionary<string,Integer>.Create;
 
   if (EmbeddingURL = '') then
   begin
@@ -1471,6 +1542,13 @@ begin
     DatabaseBuilder.InitializeForHybrid(DatabaseFile, EmbeddingURL, EmbeddingModel,
       EmbeddingDimensions, ContentType, SourceCategory, ExplicitFramework, MappingFile);
 
+    if ForceFullReindex and not HasIndexFileList then
+    begin
+      PhaseWatch := TStopwatch.StartNew;
+      RemovedFiles := DatabaseBuilder.PruneFolderSnapshot(FolderPath, ParsedFiles);
+      Inc(WriteTicks, PhaseWatch.ElapsedTicks);
+    end;
+
     // Step 4: Process files with incremental saving
     WriteLn('Step 4: Processing files (hybrid mode)...');
     Stopwatch.Reset;
@@ -1485,7 +1563,9 @@ begin
     begin
       // Keep source text alive only for the current file. Scanning and
       // pre-filtering need paths, not every decoded source in the workspace.
+      PhaseWatch := TStopwatch.StartNew;
       ParsedFile := TParsedFile.Create(FilesToProcess[I], ReadSourceFile(FilesToProcess[I]));
+      Inc(ReadTicks, PhaseWatch.ElapsedTicks);
       try
 
       // Show progress with ETA
@@ -1520,17 +1600,27 @@ begin
       // Parse file (comments are extracted during AST processing)
       // A full rebuild must replace the owner's complete previous snapshot,
       // including removed declarations and line numbers that have moved.
+      PhaseWatch := TStopwatch.StartNew;
       DatabaseBuilder.RemoveFileData(ParsedFile.FilePath);
+      Inc(WriteTicks, PhaseWatch.ElapsedTicks);
+      PhaseWatch := TStopwatch.StartNew;
       FileChunks := ASTProcessor.ProcessSingleFile(ParsedFile);
       try
+        if FileChunks.Count = 0 then
+        begin
+          FileChunks.RetainUnparsedFile(ParsedFile);
+          Inc(FallbackFiles);
+        end;
+        Inc(ParseTicks, PhaseWatch.ElapsedTicks);
+        var ModeCount: Integer := 0;
+        ParseModes.TryGetValue(ASTProcessor.LastParseMode, ModeCount);
+        ParseModes.AddOrSetValue(ASTProcessor.LastParseMode, ModeCount + 1);
         var ChunksFromFile := FileChunks.Count;
 
         // Add to buffer (move chunks to avoid double-free)
-        while FileChunks.Count > 0 do
-        begin
-          Chunk := FileChunks.Extract(FileChunks[0]);
-          ChunkBuffer.Add(Chunk);
-        end;
+        PhaseWatch := TStopwatch.StartNew;
+        FileChunks.MoveTo(ChunkBuffer);
+        Inc(BufferTicks, PhaseWatch.ElapsedTicks);
 
         // Update line with results after parsing
         Write(Format(#13'%s%s: %d chunks | Buffer: %d        ',
@@ -1565,8 +1655,11 @@ begin
 
         try
           // Insert batch into database
+          PhaseWatch := TStopwatch.StartNew;
           DatabaseBuilder.InsertChunkBatch(ChunkBuffer, BufferEmbeddings);
+          Inc(WriteTicks, PhaseWatch.ElapsedTicks);
 
+          PhaseWatch := TStopwatch.StartNew;
           // Store file hashes for ALL processed files in this batch
           for PendingFilePath in PendingFiles.Keys do
             DatabaseBuilder.CheckpointFile(PendingFilePath, PendingFiles[PendingFilePath]);
@@ -1575,6 +1668,7 @@ begin
 
           // Commit and continue
           DatabaseBuilder.CommitAndContinue;
+          Inc(CheckpointTicks, PhaseWatch.ElapsedTicks);
 
           WriteLn(Format('  >>> Saved %d chunks from %d files (total: %d)',
             [ChunkBuffer.Count, PendingFiles.Count, TotalChunks]));
@@ -1618,25 +1712,33 @@ begin
         end;
 
         try
+          PhaseWatch := TStopwatch.StartNew;
           DatabaseBuilder.InsertChunkBatch(ChunkBuffer, BufferEmbeddings);
+          Inc(WriteTicks, PhaseWatch.ElapsedTicks);
           TotalChunks := TotalChunks + ChunkBuffer.Count;
         finally
           BufferEmbeddings.Free;
         end;
       end;
 
+      PhaseWatch := TStopwatch.StartNew;
       // Checkpoint ALL remaining pending files
       for PendingFilePath in PendingFiles.Keys do
         DatabaseBuilder.CheckpointFile(PendingFilePath, PendingFiles[PendingFilePath]);
+      Inc(CheckpointTicks, PhaseWatch.ElapsedTicks);
 
       ChunkBuffer.Clear;
       PendingFiles.Clear;
     end;
 
     // Finalize folder (pass FilesProcessed as modified count - if 0, cache won't be invalidated)
-    DatabaseBuilder.FinalizeFolder(FolderPath, FilesProcessed, TotalChunks, StartTime, FilesProcessed);
+    PhaseWatch := TStopwatch.StartNew;
+    DatabaseBuilder.FinalizeFolder(FolderPath, FilesProcessed, TotalChunks, StartTime,
+      FilesProcessed + RemovedFiles, DatabaseAlreadyExisted and HasIndexFileList);
+    Inc(CheckpointTicks, PhaseWatch.ElapsedTicks);
 
     TotalStopwatch.Stop;
+    SaveMetrics;
 
     WriteLn;
     WriteLn('Index building completed successfully!');
@@ -1647,6 +1749,7 @@ begin
     WriteLn(Format('Total time: %d ms', [TotalStopwatch.ElapsedMilliseconds]));
 
   finally
+    ParseModes.Free;
     PendingFiles.Free;
     ChunkBuffer.Free;
     if Assigned(EmbeddingGenerator) then

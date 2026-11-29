@@ -238,6 +238,7 @@ var
   NoIndexPath: string;
 begin
   if OutsideIndexFolderList(AFolderPath) then Exit(True);
+  if ScanExcludedSources then Exit(False);
   FolderName := ExtractFileName(ExcludeTrailingPathDelimiter(AFolderPath));
 
   // Check for .noindex file
@@ -255,6 +256,7 @@ var
 begin
   if OutsideIndexFileList(AFilePath) then
     Exit(True);
+  if ScanExcludedSources then Exit(False);
   FileName := ExtractFileName(AFilePath);
 
   // Match exclusions from uFolderScanner.pas
@@ -398,7 +400,7 @@ begin
 
     // Get and sort .pas files
     try
-      Files := TDirectory.GetFiles(AFolderPath, '*.pas', TSearchOption.soTopDirectoryOnly);
+      Files := TDirectory.GetFiles(AFolderPath, '*', TSearchOption.soTopDirectoryOnly);
       for FilePath in Files do
       begin
         if not ShouldExcludeFile(FilePath) then
@@ -478,7 +480,7 @@ begin
     if not FolderLocallyUnchanged then
     begin
       try
-        Files := TDirectory.GetFiles(AFolderPath, '*.pas', TSearchOption.soTopDirectoryOnly);
+        Files := TDirectory.GetFiles(AFolderPath, '*', TSearchOption.soTopDirectoryOnly);
         for FilePath in Files do
         begin
           if ShouldExcludeFile(FilePath) then

@@ -166,6 +166,9 @@ type
     /// <summary>Insert a batch of chunks with their embeddings</summary>
     procedure InsertChunkBatch(AChunks: TCodeChunkList; AEmbeddings: TEmbeddingList);
 
+    /// <summary>Remove stale owners inside this full folder snapshot only.</summary>
+    function PruneFolderSnapshot(const AFolderPath: string; AFiles: TStrings): Integer;
+
     /// <summary>Store file hash after processing (within current transaction)</summary>
     procedure CheckpointFile(const AFilePath: string; AChunkCount: Integer);
 
@@ -420,6 +423,9 @@ constructor TDatabaseBuilder.Create;
 begin
   inherited Create;
   FConnection := TFDConnection.Create(nil);
+  // Preserve source text exactly, including trailing whitespace and empty files.
+  FConnection.FormatOptions.StrsTrim := False;
+  FConnection.FormatOptions.StrsEmpty2Null := False;
   FQuery := TFDQuery.Create(nil);
   FQuery.Connection := FConnection;
   FSymbolQuery := TFDQuery.Create(nil);
@@ -1413,6 +1419,10 @@ begin
       ctUnit: ChunkTypeStr := 'unit';
       ctResourceString: ChunkTypeStr := 'resourcestring';
       ctReference: ChunkTypeStr := 'reference';
+      ctFile: ChunkTypeStr := 'file';
+      ctProgram: ChunkTypeStr := 'program';
+      ctLibrary: ChunkTypeStr := 'library';
+      ctPackage: ChunkTypeStr := 'package';
     else
       ChunkTypeStr := 'unknown';
     end;
@@ -1604,7 +1614,7 @@ begin
 
       // Only include new or modified files
       if (FileStatus = fsNew) or (FileStatus = fsModified) then
-        Result.Add(FilePath);
+        Result.AddObject(FilePath, AFileList.Objects[I]);
     end;
 
     WriteLn(Format('Pre-filter: %d files need processing (out of %d scanned)',
@@ -1614,6 +1624,7 @@ begin
     on E: Exception do
     begin
       WriteLn('Warning: Could not pre-filter files - processing all: ' + E.Message);
+      Result.Clear;
       Result.AddStrings(AFileList);  // Fallback: process everything
     end;
   end;
@@ -2556,7 +2567,8 @@ const
   ///   5: optional AST scope/import snapshots
   ///   6: target-size conditionals, bounded recovery and complete owner refresh
   ///   7: distinct same-line declarations, overloads and local scopes
-  INDEX_FORMAT = 7;
+  ///   8: native full-text file fallback with owner/hash lifecycle
+  INDEX_FORMAT = 8;
 
 class procedure TDatabaseBuilder.MigrateIndexFormat(AConnection: TFDConnection);
 var
@@ -2759,6 +2771,52 @@ begin
   // Start initial transaction
   FConnection.StartTransaction;
   WriteLn('  Hybrid mode initialized, transaction started');
+end;
+
+function TDatabaseBuilder.PruneFolderSnapshot(const AFolderPath: string; AFiles: TStrings): Integer;
+var Wanted, Stale: TStringList; Prefix, Owner, ExpandedOwner: string; MatchesType: Boolean;
+begin
+  Result := 0;
+  if not FDatabaseExisted then Exit;
+  Wanted := TStringList.Create;
+  Stale := TStringList.Create;
+  try
+    Wanted.CaseSensitive := False;
+    for var I := 0 to AFiles.Count - 1 do Wanted.Add(ExpandFileName(AFiles[I]));
+    Wanted.Sorted := True;
+    Prefix := IncludeTrailingPathDelimiter(ExpandFileName(AFolderPath));
+    // Read owner indexes rather than materializing source/JSON payloads for
+    // every record in an existing large database.
+    FQuery.SQL.Text := 'SELECT DISTINCT owner_file_path AS owner FROM symbols ' +
+      'WHERE owner_file_path IS NOT NULL AND owner_file_path<>'''' UNION ' +
+      'SELECT DISTINCT file_path AS owner FROM symbols WHERE owner_file_path IS NULL OR owner_file_path=''''';
+    FQuery.Open;
+    try
+      while not FQuery.Eof do
+      begin
+        Owner := FQuery.FieldByName('owner').AsString;
+        ExpandedOwner := ExpandFileName(Owner);
+        if ExpandedOwner.StartsWith(Prefix, True) and (Wanted.IndexOf(ExpandedOwner) < 0) then
+          Stale.Add(Owner);
+        FQuery.Next;
+      end;
+    finally FQuery.Close; end;
+    for Owner in Stale do
+    begin
+      FQuery.SQL.Text := 'SELECT 1 FROM symbols WHERE content_type=:content_type AND ' +
+        '(owner_file_path=:owner OR ((owner_file_path IS NULL OR owner_file_path='''') AND file_path=:owner)) LIMIT 1';
+      FQuery.ParamByName('content_type').AsWideString := FContentType;
+      FQuery.ParamByName('owner').AsWideString := Owner;
+      FQuery.Open;
+      try MatchesType := not FQuery.IsEmpty;
+      finally FQuery.Close; end;
+      if MatchesType then
+      begin
+        RemoveFileData(Owner);
+        Inc(Result);
+      end;
+    end;
+  finally Stale.Free; Wanted.Free; end;
 end;
 
 procedure TDatabaseBuilder.InsertChunkBatch(AChunks: TCodeChunkList; AEmbeddings: TEmbeddingList);

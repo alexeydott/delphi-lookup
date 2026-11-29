@@ -32,7 +32,11 @@ type
     ctMethodImplementation,
     ctUnit,
     ctResourceString,
-    ctReference
+    ctReference,
+    ctFile,
+    ctProgram,
+    ctLibrary,
+    ctPackage
   );
 
   TCodeChunk = class
@@ -84,6 +88,8 @@ type
 
   TCodeChunkList = class(TObjectList<TCodeChunk>)
   public
+    procedure MoveTo(ADestination: TCodeChunkList);
+    procedure RetainUnparsedFile(AParsedFile: TParsedFile);
     function FindByName(const AName: string): TCodeChunk;
     function GetByType(AType: TCodeChunkType): TList<TCodeChunk>;
   end;
@@ -115,6 +121,7 @@ type
     FIncludedSources: TObjectDictionary<string, TStringList>;
     FLastParseMode: string;
     FLastFullParseError: string;
+    FLastParseAttempts: Integer;
     FFragmentMode: Boolean;
     FContext: TPasParserContext;
     FCurrentSection: TCurrentSection;
@@ -154,12 +161,13 @@ type
     property LastParseError: string read FLastParseError;
     property LastParseMode: string read FLastParseMode;
     property LastFullParseError: string read FLastFullParseError;
+    property LastParseAttempts: Integer read FLastParseAttempts;
 
     // Process a single file, returns chunks for that file
     function ProcessSingleFile(AParsedFile: TParsedFile): TCodeChunkList;
 
     // Process multiple files (legacy method, uses ProcessSingleFile internally)
-    function ProcessFiles(AFiles: TStringList): TCodeChunkList;
+    function ProcessFiles(AFiles: TStringList; AKeepUnparsedFiles: Boolean = False): TCodeChunkList;
   end;
 
 implementation
@@ -189,6 +197,53 @@ begin
 end;
 
 { TCodeChunkList }
+
+procedure TCodeChunkList.RetainUnparsedFile(AParsedFile: TParsedFile);
+var Chunk: TCodeChunk; Line, I: Integer;
+begin
+  if (Count <> 0) or not Assigned(AParsedFile) then Exit;
+  Chunk := TCodeChunk.Create;
+  try
+    Chunk.ChunkType := ctFile;
+    Chunk.Name := ChangeFileExt(ExtractFileName(AParsedFile.FilePath), '');
+    Chunk.FullName := Chunk.Name;
+    Chunk.FileName := AParsedFile.FilePath;
+    Chunk.OwnerFileName := AParsedFile.FilePath;
+    Chunk.Content := AParsedFile.Content;
+    Chunk.Comments := 'Full-text source file; AST declarations were not extracted.';
+    Chunk.StartLine := 1;
+    Line := 1;
+    for I := 1 to Length(AParsedFile.Content) do
+      if (AParsedFile.Content[I] = #13) or
+         ((AParsedFile.Content[I] = #10) and
+          ((I = 1) or (AParsedFile.Content[I-1] <> #13))) then Inc(Line);
+    Chunk.EndLine := Line;
+    // This is searchable text, not a declaration or an invented AST range.
+    Add(Chunk);
+  except Chunk.Free; raise; end;
+end;
+
+procedure TCodeChunkList.MoveTo(ADestination: TCodeChunkList);
+var RequiredCapacity, GrownCapacity: NativeInt;
+begin
+  if ADestination = nil then
+    raise EArgumentNilException.Create('Chunk destination');
+  if ADestination = Self then
+    raise EArgumentException.Create('Cannot move chunks to the same list');
+  if Count = 0 then Exit;
+  RequiredCapacity := ADestination.Count + Count;
+  if ADestination.Capacity < RequiredCapacity then
+  begin
+    GrownCapacity := ADestination.Capacity + ADestination.Capacity div 4;
+    if GrownCapacity < RequiredCapacity then GrownCapacity := RequiredCapacity;
+    ADestination.Capacity := GrownCapacity;
+  end;
+  // Removing the first item shifts the entire tail on every extraction.
+  // Reverse once and extract from the end to preserve order in linear time.
+  Reverse;
+  while Count > 0 do
+    ADestination.Add(ExtractAt(Count - 1));
+end;
 
 function TCodeChunkList.FindByName(const AName: string): TCodeChunk;
 var
@@ -842,6 +897,7 @@ var
   IncludeHandler: TIncludeHandler;
   TempChunks: TCodeChunkList;
 begin
+  Inc(FLastParseAttempts);
   Result := False;
   AChunks := nil;
   // Entries reference chunks owned by one parse attempt, never another file.
@@ -884,17 +940,22 @@ begin
           if AOriginalContent <> '' then FSourceLines.Text := AOriginalContent
           else FSourceLines.Text := AContent;
           FSourceFileName := AFilePath;
-          if not FFragmentMode and (SyntaxTree.Typ = ntUnit) and SyntaxTree.HasAttribute(anName) then
+          if not FFragmentMode and (SyntaxTree.Typ in [ntUnit, ntProgram, ntLibrary, ntPackage]) and SyntaxTree.HasAttribute(anName) then
           begin
             var UnitChunk := TCodeChunk.Create;
             UnitChunk.ChunkType := ctUnit;
+            case SyntaxTree.Typ of
+              ntProgram: UnitChunk.ChunkType := ctProgram;
+              ntLibrary: UnitChunk.ChunkType := ctLibrary;
+              ntPackage: UnitChunk.ChunkType := ctPackage;
+            end;
             UnitChunk.Name := SyntaxTree.GetAttribute(anName);
             UnitChunk.FullName := UnitChunk.Name;
             UnitChunk.FileName := AFilePath;
             UnitChunk.IsDeclaration := True;
             UnitChunk.StartLine := 1;
             for var LineNo := 0 to FSourceLines.Count - 1 do
-              if Trim(FSourceLines[LineNo]).ToLower.StartsWith('unit ') then
+              if TRegEx.IsMatch(FSourceLines[LineNo], '(?i)^\s*(?:unit|program|library|package)\s') then
               begin
                 UnitChunk.StartLine := LineNo + 1;
                 Break;
@@ -1042,8 +1103,7 @@ begin
         Match.Value + ' implementation end.';
       if TryParseContent(Wrapped, AFilePath, FragmentChunks, False, False, AContent) then
       begin
-        while FragmentChunks.Count > 0 do
-          AChunks.Add(FragmentChunks.Extract(FragmentChunks[0]));
+        FragmentChunks.MoveTo(AChunks);
         FragmentChunks.Free;
       end;
     end;
@@ -1074,6 +1134,7 @@ begin
   Result := nil;
   FLastParseError := '';
   FLastFullParseError := '';
+  FLastParseAttempts := 0;
   FLastParseMode := 'failed';
   FIncludedSources.Clear;
   FSourceTexts.Clear;
@@ -1083,6 +1144,7 @@ begin
     Exit;
   end;
 
+  try
   Best := nil;
   FirstError := '';
   for Phase := 0 to 1 do
@@ -1096,7 +1158,11 @@ begin
       if TryParseContent(Content, AParsedFile.FilePath, Candidate,
         Odd(Attempt), (Attempt < 2) or (Attempt >= 4), AParsedFile.Content, Attempt >= 4) then
       begin
-        if (Candidate.Count > 1) then
+        // A valid package contains imports, not declarations that an alternate
+        // platform can recover. Repeating a successful package parse changes
+        // neither its root symbol nor the preferred snapshot.
+        if (Candidate.Count > 1) or
+           ((Candidate.Count = 1) and (Candidate[0].ChunkType = ctPackage)) then
         begin
           Best.Free;
           if Attempt >= 4 then FLastParseMode := 'win32-' + FLastParseMode
@@ -1136,14 +1202,22 @@ begin
   if FirstError <> '' then FLastParseError := FirstError;
   WriteLn(Format(#13'  [WARN] Failed to parse %s: %s',
     [ExtractFileName(AParsedFile.FilePath), FLastParseError]));
+  finally
+    // Chunks own their strings/serialized ranges. Input scratch data is no
+    // longer needed during SQL writes or while reading the following file.
+    FMethodDeclarations.Clear;
+    FSourceLines.Clear;
+    FSourceTexts.Clear;
+    FIncludedSources.Clear;
+    FSourceFileName := '';
+  end;
 end;
 
-function TASTProcessor.ProcessFiles(AFiles: TStringList): TCodeChunkList;
+function TASTProcessor.ProcessFiles(AFiles: TStringList; AKeepUnparsedFiles: Boolean): TCodeChunkList;
 var
   I: Integer;
   ParsedFile: TParsedFile;
   FileChunks: TCodeChunkList;
-  Chunk: TCodeChunk;
   Stopwatch: TStopwatch;
   ElapsedSec: Double;
   ETASec: Integer;
@@ -1224,14 +1298,11 @@ begin
         // Use ProcessSingleFile to parse this file
         FileChunks := ProcessSingleFile(ParsedFile);
         try
+          if AKeepUnparsedFiles then FileChunks.RetainUnparsedFile(ParsedFile);
           ChunksFromFile := FileChunks.Count;
 
           // Move chunks to result (extract to avoid double-free)
-          while FileChunks.Count > 0 do
-          begin
-            Chunk := FileChunks.Extract(FileChunks[0]);
-            Result.Add(Chunk);
-          end;
+          FileChunks.MoveTo(Result);
 
           // Single updating line with all info
           Write(Format(#13'%s%s: %d chunks | Total: %d        ',

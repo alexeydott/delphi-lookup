@@ -15,6 +15,15 @@ uses fresh graph snapshots to narrow and explain indexed candidates at the use s
 
 Incremental indexing retains complete folder totals, tracks include declarations through their owning input, and finalizes deletion-only updates with cache invalidation.
 
+An explicit `--all-sources` scan includes normally excluded PAS inputs while
+retaining manifest and link boundaries. Streaming full passes can export
+anonymous phase counters with `--metrics-file`; see [local profiling](docs/MEMORY.md#full-source-inventory-and-phase-counters).
+
+Select additional Pascal inputs with `--extensions pas,inc,dpr,dpk,lpr,pp`.
+Programs, libraries and packages have module declarations and matching LSP kinds;
+unsupported dialects and include fragments remain searchable through explicit
+full-text fallbacks. Hidden, backup and generated copies are excluded by default.
+
 Type declarations support aliases that shadow predefined string names, including routine-local declarations.
 
 Long runs of compiler directives are scanned iteratively, preserving full implementation parsing in generated units. Temporary sort comparers have explicit local ownership to prevent accumulation across repeated parses.
@@ -66,6 +75,10 @@ released range-tracking scratch data and independent AST/clone lifetimes.
 
 #### Added
 
+- Exhaustive opt-in source scanning and anonymous full-pass phase counters for
+  profiling parser, buffer transfer, SQL writes and checkpoint costs separately.
+- Configurable Pascal source suffixes for full/incremental CLI indexing and the
+  curated updater, with program/library/package declarations and LSP kinds.
 - Bounded per-run parser string reuse and local memory profiling, with independent
   AST/clone ownership and released range-tracking scratch allocations.
 - Optional portable AST scope/import graphs and scope-aware hybrid LSP/MCP
@@ -92,6 +105,19 @@ released range-tracking scratch data and independent AST/clone lifetimes.
 
 #### Changed
 
+- Linear-time, order-preserving chunk transfers for large units and incremental
+  merges. Unparsed and empty inputs retain owner-tracked, non-declaration `file`
+  records for full-text search, including incremental replacement and deletion.
+- Stop reparsing successfully parsed packages for alternate platform/recovery
+  passes. Default source selection rejects hidden/dot entries and backup files.
+- Release extraction scratch snapshots before SQL writes and the next source
+  read, while returned chunks retain independent content and range metadata.
+- Full folder refreshes remove stale owners within literal folder boundaries,
+  including empty selections. Manifest refreshes preserve unselected owners and
+  complete folder statistics.
+- Source writes preserve trailing whitespace and empty text. Legacy FTS5-only
+  indexing keeps parsed input objects through filtering, releases source owners
+  on exit and avoids embedding requests when no endpoint is configured.
 - Expanded AST indexing to include implementation declarations, resource strings,
   include files and compiler defines. Interface declarations remain available
   when implementation parsing fails; sources without extracted AST symbols retain

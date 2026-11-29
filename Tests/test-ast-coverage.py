@@ -25,6 +25,7 @@ class ASTCoverageTest(unittest.TestCase):
             'Template.pas': 'Template instructions which are not Pascal\n TTemplate = class\n public procedure ActualMethod;\n end;',
             'Statements.pas': "FSQL := 'SELECT {{braces}}';\nFOther := 'second';",
             'Empty.pas': 'unit Empty; interface\n// type TNotADeclaration = class end;\nimplementation end.',
+            'PackageRoot.pas': 'package PackageProbe; requires rtl; end.',
             'Win32Only.pas': 'unit Win32Only; interface\n{$IFDEF WIN32}\ntype TWin32Only = class end;\n{$ENDIF}\nimplementation end.',
             'BrokenBody.pas': 'unit BrokenBody; interface\ntype TGoodDeclaration = class end;\nimplementation\nprocedure Broken; begin this is invalid Pascal end;\nend.',
             'MissingTerminator.pas': 'unit MissingTerminator;\ninterface\nprocedure Keep;\nimplementation\nprocedure Keep; begin end;\n',
@@ -63,6 +64,18 @@ class ASTCoverageTest(unittest.TestCase):
         self.assertEqual(symbols['SDirect']['line'], 5)
         self.assertIn("SDirect = 'public'", symbols['SDirect']['content'])
 
+    def test_linear_chunk_transfer_preserves_order_and_ownership(self):
+        report = self.root / 'transfer.json'
+        result = subprocess.run([str(Path(__file__).with_name('ASTCoverage.exe')), '-',
+            str(report), '--chunk-transfer'], capture_output=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stdout.decode(errors='replace'))
+        values = json.loads(report.read_text(encoding='utf-8-sig'))
+        self.assertEqual(values['recordsPerPass'], 100000)
+        self.assertEqual(values['passesPerMethod'], 3)
+        # Timing is diagnostic only; correctness does not depend on host load.
+        self.assertGreaterEqual(values['beforeSeconds'], 0)
+        self.assertGreaterEqual(values['afterSeconds'], 0)
+
     def test_include_defines_and_source_coordinates(self):
         self.assertIn('TFeature', self.symbols('Features.pas'))
         symbol = self.symbols('Wrapper.pas')['TIncluded']
@@ -94,6 +107,12 @@ class ASTCoverageTest(unittest.TestCase):
 
     def test_empty_unit_does_not_invent_comment_symbols(self):
         self.assertEqual(set(self.symbols('Empty.pas')), {'Empty'})
+
+    def test_successful_package_is_not_reparsed_for_other_platforms(self):
+        row = self.rows['PackageRoot.pas']
+        self.assertEqual(set(self.symbols('PackageRoot.pas')), {'PackageProbe'})
+        self.assertEqual(row['full_mode'], 'full')
+        self.assertEqual(row['full_attempts'], 1)
 
     def test_win32_declarations_and_interface_recovery(self):
         self.assertIn('TWin32Only', self.symbols('Win32Only.pas'))

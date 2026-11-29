@@ -7,8 +7,9 @@ Run `Update-Index.ps1` from the installation directory with Python 3.12 or later
 ```
 
 The default is a full reparse, including changed includes and parser behavior.
-Index content format 7 invalidates older cached hashes so parser, ownership and
-same-line declaration corrections also take effect in existing project databases.
+Index content format 8 invalidates older cached hashes so parser, ownership,
+same-line declaration and native file-fallback corrections also take effect in
+existing project databases.
 `-Incremental` uses normal file/folder change detection. `-InventoryOnly` writes
 the selection reports without running the indexer or replacing the database.
 Use `-PythonPath` to select a Python executable.

@@ -202,6 +202,8 @@ function TParallelFolderScanner.ShouldExcludeFolder(const AFolderPath: string): 
 var
   FolderName: string;
 begin
+  if OutsideIndexFolderList(AFolderPath) then Exit(True);
+  if ScanExcludedSources then Exit(False);
   FolderName := ExtractFileName(ExcludeTrailingPathDelimiter(AFolderPath));
 
   // Check for .noindex file (highest priority)
@@ -218,6 +220,7 @@ var
 begin
   if OutsideIndexFileList(AFilePath) then
     Exit(True);
+  if ScanExcludedSources then Exit(False);
   FileName := ExtractFileName(AFilePath);
 
   // Exclude auto-generated type library files
@@ -250,7 +253,7 @@ begin
 
   try
     // Get all .pas files in current directory (not recursive)
-    Files := TDirectory.GetFiles(AFolderPath, '*.pas', TSearchOption.soTopDirectoryOnly);
+    Files := TDirectory.GetFiles(AFolderPath, '*', TSearchOption.soTopDirectoryOnly);
 
     // Add all Pascal files from this directory (excluding auto-generated files)
     for FilePath in Files do
@@ -378,7 +381,7 @@ begin
 
     // Step 1: Get files in root folder (non-parallel)
     try
-      RootFiles := TDirectory.GetFiles(AFolderPath, '*.pas', TSearchOption.soTopDirectoryOnly);
+      RootFiles := TDirectory.GetFiles(AFolderPath, '*', TSearchOption.soTopDirectoryOnly);
       for FilePath in RootFiles do
       begin
         if not ShouldExcludeFile(FilePath) then
@@ -465,15 +468,16 @@ begin
       try
         FileContent := ProcessPascalFile(FilePath);
 
-        if Length(Trim(FileContent)) > 0 then
-        begin
-          ParsedFile := TParallelParsedFile.Create(FilePath, FileContent);
-          Result.AddObject(FilePath, ParsedFile);
-        end;
+        ParsedFile := TParallelParsedFile.Create(FilePath, FileContent);
+        Result.AddObject(FilePath, ParsedFile);
 
       except
         on E: Exception do
-          WriteLn(Format('[ERROR] Processing file %s: %s', [FilePath, E.Message]));
+        begin
+          for var I := 0 to Result.Count - 1 do Result.Objects[I].Free;
+          Result.Free;
+          raise;
+        end;
       end;
     end;
 
@@ -486,21 +490,7 @@ end;
 
 function TParallelFolderScanner.ProcessPascalFile(const AFilePath: string): string;
 begin
-  Result := '';
-
-  try
-    if not FileExists(AFilePath) then
-      Exit;
-
-    Result := ReadSourceFile(AFilePath);
-
-  except
-    on E: Exception do
-    begin
-      WriteLn(Format('[ERROR] Reading file %s: %s', [AFilePath, E.Message]));
-      Result := '';
-    end;
-  end;
+  Result := ReadSourceFile(AFilePath);
 end;
 
 end.

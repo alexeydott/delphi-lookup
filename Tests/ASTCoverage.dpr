@@ -3,13 +3,75 @@ program ASTCoverage;
 {$APPTYPE CONSOLE}
 
 uses
-  System.SysUtils, System.Classes, System.JSON, System.IOUtils,
+  System.SysUtils, System.Classes, System.JSON, System.IOUtils, System.Diagnostics,
   DelphiAST.Source,
   uASTProcessor in '..\uASTProcessor.pas',
   uDatabaseBuilder in '..\uDatabaseBuilder.pas',
   uIndexerEmbeddings.Ollama in '..\uIndexerEmbeddings.Ollama.pas',
   uFolderScanner in '..\uFolderScanner.pas',
+  uParallelFolderScanner in '..\uParallelFolderScanner.pas',
   uIndexFileFilter in '..\uIndexFileFilter.pas';
+
+procedure AuditChunkTransfer(const OutputFile: string);
+const Size = 100000;
+var Source, Destination: TCodeChunkList; Clock: TStopwatch;
+  Timings: TJSONObject; BeforeTicks, AfterTicks: Int64;
+begin
+  Source := TCodeChunkList.Create; Destination := TCodeChunkList.Create;
+  Timings := TJSONObject.Create;
+  try
+    BeforeTicks := 0; AfterTicks := 0;
+    for var Pass := 0 to 5 do
+    begin
+      Destination.Add(TCodeChunk.Create);
+      Destination.Last.Name := 'existing';
+      for var I := 0 to Size - 1 do
+      begin
+        var Chunk := TCodeChunk.Create;
+        Chunk.StartLine := I;
+        Source.Add(Chunk);
+      end;
+      Clock := TStopwatch.StartNew;
+      if Odd(Pass) then Source.MoveTo(Destination)
+      else while Source.Count > 0 do Destination.Add(Source.Extract(Source[0]));
+      Clock.Stop;
+      if Odd(Pass) then Inc(AfterTicks, Clock.ElapsedTicks)
+      else Inc(BeforeTicks, Clock.ElapsedTicks);
+      if (Source.Count <> 0) or (Destination.Count <> Size + 1) or
+         (Destination[0].Name <> 'existing') then
+        raise Exception.Create('Chunk transfer lost inputs');
+      for var I := 0 to Size - 1 do
+        if Destination[I+1].StartLine <> I then
+          raise Exception.Create('Chunk transfer changed order');
+      // Source destruction must not destroy the destination-owned records.
+      Source.Free; Source := TCodeChunkList.Create;
+      Destination.Clear;
+    end;
+    Source.MoveTo(Destination); // Empty list.
+    try
+      Source.MoveTo(Source);
+      raise Exception.Create('Self transfer was accepted');
+    except on E: EArgumentException do ; end;
+    Timings.AddPair('recordsPerPass', TJSONNumber.Create(Size));
+    Timings.AddPair('passesPerMethod', TJSONNumber.Create(3));
+    Timings.AddPair('beforeSeconds', TJSONNumber.Create(BeforeTicks / TStopwatch.Frequency));
+    Timings.AddPair('afterSeconds', TJSONNumber.Create(AfterTicks / TStopwatch.Frequency));
+    TFile.WriteAllText(OutputFile, Timings.ToJSON, TEncoding.UTF8);
+  finally Timings.Free; Destination.Free; Source.Free; end;
+end;
+
+procedure AuditParallelPaths(const Root, OutputFile: string);
+var Scanner: TParallelFolderScanner; Paths: TStringList;
+begin
+  SetScanExcludedSources(ParamStr(4) = '--all-sources');
+  if ParamStr(5) <> '' then SetSourceExtensions(ParamStr(5));
+  Scanner := TParallelFolderScanner.Create;
+  try
+    Paths := Scanner.ScanFolderPathsOnly(Root);
+    try Paths.SaveToFile(OutputFile, TEncoding.UTF8);
+    finally Paths.Free; end;
+  finally Scanner.Free; end;
+end;
 
 procedure AuditWriterBatches(const Manifest, OutputFile: string);
 var Files: TStringList; Processor: TASTProcessor; Builder: TDatabaseBuilder;
@@ -75,6 +137,10 @@ var
   Path, Content, Mode: string;
   I, J, K: Integer;
 begin
+  if ParamStr(3)='--chunk-transfer' then
+  begin AuditChunkTransfer(ParamStr(2)); Exit; end;
+  if ParamStr(3)='--scan-paths' then
+  begin AuditParallelPaths(ParamStr(1),ParamStr(2)); Exit; end;
   if ParamStr(3)='--write-batches' then
   begin AuditWriterBatches(ParamStr(1),ParamStr(2)); Exit; end;
   if ParamStr(3)='--batch' then
@@ -120,6 +186,7 @@ begin
             Entry.AddPair(Mode + '_count', TJSONNumber.Create(Chunks.Count));
             Entry.AddPair(Mode + '_error', Processor.LastParseError);
             Entry.AddPair(Mode + '_mode', Processor.LastParseMode);
+            Entry.AddPair(Mode + '_attempts', TJSONNumber.Create(Processor.LastParseAttempts));
             Entry.AddPair(Mode + '_original_error', Processor.LastFullParseError);
             Names := TJSONArray.Create;
             Entry.AddPair(Mode + '_symbols', Names);

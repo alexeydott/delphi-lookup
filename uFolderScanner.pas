@@ -76,6 +76,7 @@ var
   FolderName: string;
 begin
   if OutsideIndexFolderList(AFolderPath) then Exit(True);
+  if ScanExcludedSources then Exit(False);
   FolderName := ExtractFileName(ExcludeTrailingPathDelimiter(AFolderPath));
 
   // Check for .noindex file (highest priority)
@@ -110,6 +111,7 @@ var
 begin
   if OutsideIndexFileList(AFilePath) then
     Exit(True);
+  if ScanExcludedSources then Exit(False);
   FileName := ExtractFileName(AFilePath);
 
   // Exclude auto-generated type library files (huge, not useful for search)
@@ -139,7 +141,7 @@ begin
 
   try
     // Get all .pas files in current directory (not recursive)
-    Files := TDirectory.GetFiles(AFolderPath, '*.pas', TSearchOption.soTopDirectoryOnly);
+    Files := TDirectory.GetFiles(AFolderPath, '*', TSearchOption.soTopDirectoryOnly);
 
     // Add all Pascal files from this directory (excluding auto-generated files)
     for FilePath in Files do
@@ -191,10 +193,7 @@ begin
 
   try
     if not TDirectory.Exists(AFolderPath) then
-    begin
-      WriteLn(Format('[ERROR] Folder does not exist: %s', [AFolderPath]));
-      Exit;
-    end;
+      raise EDirectoryNotFoundException.CreateFmt('Source folder not found: %s', [AFolderPath]);
 
     // Get all Pascal files recursively (respecting .noindex files)
     FileList := TStringList.Create;
@@ -205,19 +204,9 @@ begin
       // Process each file
       for FilePath in FileList do
       begin
-        try
-          FileContent := ProcessPascalFile(FilePath);
-
-          if Length(Trim(FileContent)) > 0 then
-          begin
-            ParsedFile := TParsedFile.Create(FilePath, FileContent);
-            Result.AddObject(FilePath, ParsedFile);
-          end;
-
-        except
-          on E: Exception do
-            WriteLn(Format('[ERROR] Processing file %s: %s', [FilePath, E.Message]));
-        end;
+        FileContent := ProcessPascalFile(FilePath);
+        ParsedFile := TParsedFile.Create(FilePath, FileContent);
+        Result.AddObject(FilePath, ParsedFile);
       end;
 
       WriteLn(Format('[INFO] Processed %d Pascal files', [Result.Count]));
@@ -230,30 +219,17 @@ begin
     on E: Exception do
     begin
       WriteLn(Format('[ERROR] Folder scanning error: %s', [E.Message]));
+      for var I := 0 to Result.Count - 1 do Result.Objects[I].Free;
       Result.Free;
-      Result := TStringList.Create;
+      raise;
     end;
   end;
 end;
 
 function TFolderScanner.ProcessPascalFile(const AFilePath: string): string;
 begin
-  Result := '';
-
-  try
-    if not FileExists(AFilePath) then
-      Exit;
-
-    // Preserve decoded source and physical line endings for AST offsets.
-    Result := ReadSourceFile(AFilePath);
-
-  except
-    on E: Exception do
-    begin
-      WriteLn(Format('Error reading file %s: %s', [AFilePath, E.Message]));
-      Result := '';
-    end;
-  end;
+  // A failed read is not an empty source file.
+  Result := ReadSourceFile(AFilePath);
 end;
 
 type

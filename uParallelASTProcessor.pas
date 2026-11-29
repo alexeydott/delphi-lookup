@@ -267,7 +267,6 @@ var
   Processor: TASTProcessor;
   ParsedFile: TParsedFile;
   FileChunks: TCodeChunkList;
-  Chunk: TCodeChunk;
   Stopwatch: TStopwatch;
   I: Integer;
 begin
@@ -285,12 +284,9 @@ begin
       try
         FileChunks := Processor.ProcessSingleFile(ParsedFile);
         try
+          FileChunks.RetainUnparsedFile(ParsedFile);
           // Move chunks to result
-          while FileChunks.Count > 0 do
-          begin
-            Chunk := FileChunks.Extract(FileChunks[0]);
-            Result.Add(Chunk);
-          end;
+          FileChunks.MoveTo(Result);
 
           TInterlocked.Increment(FFilesProcessed);
           TInterlocked.Exchange(FTotalChunks, Result.Count);
@@ -376,7 +372,6 @@ begin
       var
         ParsedFile: TParsedFile;
         FileChunks: TCodeChunkList;
-        Chunk: TCodeChunk;
         ChunkCount: Integer;
         WorkerIndex: Integer;
         Processor: TASTProcessor;
@@ -402,6 +397,7 @@ begin
           Lock.Enter;
           try
             FileChunks := Processor.ProcessSingleFile(ParsedFile);
+            FileChunks.RetainUnparsedFile(ParsedFile);
           finally
             Lock.Leave;
           end;
@@ -412,11 +408,7 @@ begin
           // Coarse-grained lock: one acquisition per file (not per chunk)
           ResultLock.Enter;
           try
-            while FileChunks.Count > 0 do
-            begin
-              Chunk := FileChunks.Extract(FileChunks[0]);
-              Result_.Add(Chunk);
-            end;
+            FileChunks.MoveTo(Result_);
           finally
             ResultLock.Leave;
           end;

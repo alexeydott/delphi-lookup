@@ -4,6 +4,23 @@ All notable changes to delphi-lookup will be documented in this file.
 
 ## 2026-11-29 — Fork updates
 
+- Support selectable `.pas`, `.inc`, `.dpr`, `.dpk`, `.lpr` and `.pp` inputs in
+  full/incremental CLI scans and curated updates; default to `.pas`.
+- Index program/library/package declarations with matching LSP symbol kinds and
+  avoid redundant recovery passes after a successful package parse.
+- Exclude hidden/dot entries and backup filenames from default source selection.
+- Prune stale owners during complete folder refreshes, including empty results;
+  preserve other owners and complete totals during explicit manifest refreshes.
+- Add opt-in exhaustive PAS scanning and anonymous full-pass phase counters,
+  preserving explicit file manifests and link/reparse boundaries.
+- Transfer chunk batches in linear time without changing record order or ownership.
+- Release extraction line/include snapshots and temporary declaration maps before
+  writing records or reading the next source file.
+- Keep unparsed and empty inputs as owner-tracked full-text `file` records across
+  full, incremental and legacy indexing. Content format 8 refreshes older hashes.
+- Preserve trailing source whitespace and empty text in database writes.
+- Fix legacy pre-filtering losing parsed input objects, source-owner cleanup on
+  exit, and unnecessary embedding requests in FTS5-only mode.
 - Merge hash metadata across schema upgrades so partial tables do not hide modified or deleted sources.
 - Keep complete folder statistics after partial updates, track includes through their owning source, and invalidate caches for deletion-only changes.
 - Parse local type aliases that shadow predefined string names, preserving implementation extraction in compatibility units.

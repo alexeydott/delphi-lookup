@@ -48,6 +48,20 @@ use `--force` when a full rebuild is needed. Add third-party libraries to that
 project database with `--category third_party`. Query Delphi APIs separately
 against the shared database, without `--database $projectDb`.
 
+For an explicit exhaustive test, `--all-sources` also includes normally excluded
+backup/build/generated PAS and `.noindex` directories. It still respects the
+file manifest and rejects links/reparse points. Use a separate test database and
+keep the flag on incremental refreshes. A streaming `--force` run can write
+anonymous phase counters with `--metrics-file <json>`; see `docs/MEMORY.md`.
+Detailed source manifests, logs and profiling reports must stay local and ignored.
+
+Use `--extensions pas,inc,dpr,dpk,lpr,pp` when standalone includes, programs,
+packages or compatible FPC sources belong in a CLI index. Default scans select
+only `.pas`. Use the same extensions for incremental updates; the curated Python
+updater also accepts `--extensions`. Hidden/dot entries and backup filenames are
+excluded by default. Unsupported inputs stay searchable as non-declaration
+`file` records; they do not provide exact AST/compiler navigation.
+
 ### Update the shared RAD Studio index
 
 ```powershell
@@ -195,8 +209,9 @@ source snapshots and context. Reindex saved changes to refresh the graph.
 Unsupported or unavailable graph dependencies use the existing flat fallback;
 native DelphiLSP remains the semantic authority. See docs/SCOPE-GRAPH.md.
 
-Index content format 7 invalidates older hashes for target-size conditionals,
-bounded recovery, complete owner replacement and distinct same-line declarations.
+Index content format 8 invalidates older hashes for target-size conditionals,
+bounded recovery, complete owner replacement, distinct same-line declarations
+and owner-tracked full-text fallback files.
 Names and line numbers are not declaration identities. Refresh existing databases
 after installing the updated indexer.
 

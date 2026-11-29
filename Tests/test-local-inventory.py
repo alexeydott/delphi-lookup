@@ -16,6 +16,33 @@ spec.loader.exec_module(index)
 
 
 class InventoryTest(unittest.TestCase):
+    def test_multiple_extensions_filter_hidden_backups_generated_and_exact_copies(self):
+        import ctypes
+        from ctypes import wintypes
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp); source = base / 'source'; source.mkdir()
+            extensions = ('.pas', '.inc', '.dpr', '.dpk', '.lpr', '.pp')
+            for number, suffix in enumerate(extensions):
+                (source / f'Input{suffix}').write_text(f'Unique source text {number}')
+            (source / 'Identical.inc').write_text('Unique source text 0')
+            for name in ('.Hidden.pas', 'Input.backup.pp', 'Generated_TLB.pas'):
+                (source / name).write_text('Excluded text ' + name)
+            (source / '.hidden').mkdir(); (source / '.hidden' / 'Nested.pas').write_text('Hidden nested')
+            hidden = source / 'AttributeHidden.inc'; hidden.write_text('Hidden by Windows attribute')
+            api = ctypes.WinDLL('kernel32', use_last_error=True)
+            api.SetFileAttributesW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD]
+            self.assertTrue(api.SetFileAttributesW(str(hidden), 2))
+            try:
+                with patch.object(index, 'INSTALL', base / 'install'), patch.object(index, 'STATE', base / 'state'), \
+                     patch.object(index, 'ROOTS', [(str(source), 'user')]), contextlib.redirect_stdout(io.StringIO()):
+                    roots, _ = index.prepare(extensions)
+            finally:
+                api.SetFileAttributesW(str(hidden), 128)
+            selected = roots[0]['files']
+            self.assertEqual(len(selected), 6)
+            self.assertEqual(len({index.sha(path) for path in selected}), 6)
+            self.assertTrue(all(Path(path).name.startswith(('Input', 'Identical')) for path in selected))
+
     def test_report_publication_retries_transient_windows_readers(self):
         with tempfile.TemporaryDirectory() as temp:
             target = Path(temp) / 'progress.json'; target.write_text('{"old":true}')
