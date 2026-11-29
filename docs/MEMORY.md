@@ -1,4 +1,4 @@
-# Parser memory and local profiling
+﻿# Parser memory and local profiling
 
 The maintained DelphiAST parser uses a bounded pool per parsing run and releases
 range-tracking scratch data when a tree is complete. Managed strings and public
@@ -39,3 +39,8 @@ before the next transaction. This command reuse is independent of AST string poo
 Legacy indexing retains all source inputs. Incremental parallel parsing retains
 the changed input set and worker trees; use the streaming full path for bulk
 refreshes when input retention is the limiting factor.
+
+Compiler-directive runs are scanned iteratively. Callback advancement is drained
+by the outer lexer loop, preventing stack growth for generated link/resource and
+conditional sequences while retaining active directive nodes and implementation
+symbols. Force a refresh to replace earlier interface-only fallback snapshots.

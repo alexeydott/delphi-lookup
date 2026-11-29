@@ -4,6 +4,8 @@ All notable changes to delphi-lookup will be documented in this file.
 
 ## 2026-11-29 — Fork updates
 
+- Prevent parser stack exhaustion on long compiler-directive runs and retain full implementation extraction.
+
 ### Added
 
 - An installed `Update-Index.ps1` entry point with editable private source lists,

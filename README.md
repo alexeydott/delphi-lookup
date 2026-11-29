@@ -1,4 +1,4 @@
-# delphi-lookup - Fast Pascal Code Search for AI Agents
+﻿# delphi-lookup - Fast Pascal Code Search for AI Agents
 
 [![License: MIT + Commons Clause](https://img.shields.io/badge/License-MIT%20%2B%20Commons%20Clause-yellow.svg)](LICENSE)
 [![Platform: Windows x64](https://img.shields.io/badge/Platform-Windows%20x64-blue.svg)]()
@@ -12,6 +12,8 @@ Includes a **hybrid LSP server** for Delphi code navigation and identifier searc
 Optional [AST scope/import graphs](docs/SCOPE-GRAPH.md) preserve declaration identity, lexical scopes,
 sections, visibility and available type/ancestor edges. The hybrid LSP/MCP engine
 uses fresh graph snapshots to narrow and explain indexed candidates at the use site.
+
+Long runs of compiler directives are scanned iteratively, preserving full implementation parsing in generated units.
 
 [Parser memory ownership and profiling](docs/MEMORY.md) cover bounded per-run string reuse,
 released range-tracking scratch data and independent AST/clone lifetimes.
