@@ -2571,7 +2571,8 @@ const
   ///   9: strict native fragments and identifier/expression validation
   ///  10: contextual identifiers and empty typed record initializer recovery
   ///  11: ordinal variant tags, ordinary string aliases and strict includes
-  INDEX_FORMAT = 11;
+  ///  12: exact source profiles and evaluated conditional compiler switches
+  INDEX_FORMAT = 12;
 
 class procedure TDatabaseBuilder.MigrateIndexFormat(AConnection: TFDConnection);
 var

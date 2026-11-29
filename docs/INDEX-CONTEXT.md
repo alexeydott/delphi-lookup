@@ -19,7 +19,7 @@ in the settings before connection.
 
 The adapter reads the compiler version from the selected compiler and compiles a
 temporary declaration-only probe to obtain its standard and project conditional
-symbols. It does not run the probe. The compiler DLL selects Win32 or Win64; the
+symbols and both signs of each `$IFOPT` option. It does not run the probe. The compiler DLL selects Win32 or Win64; the
 indexer executable's own build platform does not select the target.
 The probe disables default compiler configuration files and preserves explicit
 conditional-option order. The queried standard symbols follow the
@@ -38,8 +38,12 @@ retry another platform, disable conditional processing or recover declarations
 from arbitrary inactive source fragments. Failed AST extraction never justifies
 fabricating declarations from inactive branches. The index is still approximate: it does not
 resolve overloads, types or declaration visibility as the native compiler does.
-The existing `$IFOPT` limitation remains; recording compiler options does not
-implement compiler-switch expression evaluation.
+`$IFOPT` evaluates the selected compiler's measured switch states. `conditionalSwitches`
+contains `R+` / `R-` for Boolean options and `A?` when neither sign is true; the
+latter is distinct from an unknown state. Source Boolean directives, supported
+ON/OFF aliases, inactive branches, lookahead and PUSH/POP preserve that state.
+An unspecified option produces a diagnostic instead of silently choosing false.
+Regenerate older exported snapshots to include the actual option states.
 
 ## Index identity and refresh
 
@@ -95,3 +99,46 @@ context retains legacy behavior for unbound databases.
 
 Context files and state contain absolute paths and project-specific defines.
 Keep them outside Git or in local ignored artifacts; do not publish them.
+
+## Explicit source compiler profiles (standalone)
+
+Standalone indexing and ASTCoverage also accept context schema 2. This is a
+separate opt-in profile, not a replacement IDE or native DelphiLSP backend.
+An export from the source build system supplies these fields:
+
+- `schemaVersion: 2`, `compilerKind: "explicit"`, `sourceCompiler`: an existing
+  absolute compiler path, and `inheritCompilerDefines: false`.
+- Absolute `workspace` and `project`, the selected `platform`, exact `defines`,
+  ordered absolute `includePaths`, `searchPaths` and `browsingPaths`.
+- `compilerVersion` and `rtlVersion` retain their Delphi-model meaning; they do
+  not represent another compiler's version macro. Supply verified integer
+  preprocessor constants separately as `conditionalValues`, e.g. `["INPUT_LEVEL=12"]`.
+- `conditionalSwitches` records measured `+`, `-` or `?` states. Test both signs
+  with the actual compiler and the same language mode/target/options. A false
+  positive-sign probe alone does not establish that the negative sign is true.
+- `configurationFiles` must fingerprint `sourceCompiler` with SHA-256. Include
+  configuration/build inputs and `includeDependencies` as in schema 1. The whole
+  JSON snapshot contributes to the database fingerprint.
+
+No host or Delphi version defines are added to an explicit profile. Numeric
+constants are scalar conditional operands, not textual replacement macros and
+not arbitrary layout or expression evaluators. Invalid/duplicate constants and
+built-in-name overrides are rejected. Each job copies its arrays; workers and
+lookahead do not share mutable option state.
+
+Optional `externalDeclarations` maps identifiers to Boolean `DECLARED` facts.
+Use only facts proven valid throughout that input; an initial absence is not
+valid after a local declaration. Missing facts remain diagnostic. This small
+catalog does not implement point-sensitive symbol resolution or overload binding.
+Specialized consumers can override the virtual context `ApplyTo` and install a
+scope-aware declaration resolver. Keep the context alive while its builders run.
+
+Select include files using the build's package/CPU/OS rules. Never choose an
+arbitrary basename match from another platform. Missing generated dependencies,
+compiler include substitutions and replacement macros require their real producer
+or compiler semantics; additional search paths cannot manufacture them. Library
+compilation with FPC remains distinct from support for all FPC source grammar.
+
+Use the same CLI `--index-context` option and a separate database. Schema 2 does
+not configure the hybrid native child; DelphiLSP continues to use the selected IDE.
+All actual profiles, paths, compiler evidence and per-input reports remain private.

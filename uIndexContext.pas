@@ -2,13 +2,17 @@ unit uIndexContext;
 
 interface
 
-uses System.SysUtils, DelphiAST.Context;
+uses System.SysUtils, System.Generics.Collections, DelphiAST, DelphiAST.Context, SimpleParser.Lexer;
 
 type
   TIndexContext = class(TPasParserContext)
   private
+    FExternalDeclarations: TDictionary<string,Boolean>;
     FFingerprint, FWorkspace, FProject, FPlatform, FManifest: string;
+    function ResolveExternalDeclaration(Sender: TmwBasePasLex; const Identifier: string; out Declared: Boolean): Boolean;
   public
+    destructor Destroy; override;
+    procedure ApplyTo(Builder: TPasSyntaxTreeBuilder); override;
     class function Load(const FileName: string): TIndexContext; static;
     class function PrepareDatabase(const Database: string; Context: TIndexContext): Boolean; static;
     procedure StoreMetadata(const Database: string);
@@ -21,8 +25,27 @@ implementation
 uses System.JSON, System.IOUtils, System.Hash, Data.DB, FireDAC.Comp.Client,
   FireDAC.Stan.Param, uDatabaseConnection;
 
+destructor TIndexContext.Destroy;
+begin
+  FExternalDeclarations.Free;
+  inherited;
+end;
+
+function TIndexContext.ResolveExternalDeclaration(Sender: TmwBasePasLex;
+  const Identifier: string; out Declared: Boolean): Boolean;
+begin
+  Result:=Assigned(FExternalDeclarations) and FExternalDeclarations.TryGetValue(UpperCase(Identifier),Declared);
+end;
+
+procedure TIndexContext.ApplyTo(Builder: TPasSyntaxTreeBuilder);
+begin
+  inherited;
+  Builder.Lexer.Lexer.OnResolveDeclaration:=nil;
+  if Assigned(FExternalDeclarations) then Builder.Lexer.Lexer.OnResolveDeclaration:=ResolveExternalDeclaration;
+end;
+
 class function TIndexContext.Load(const FileName: string): TIndexContext;
-var Text: string; Obj: TJSONObject; Parsed: TJSONValue;
+var Schema: Integer; ExplicitProfile: Boolean; Switches, Values: TArray<string>; Text: string; Obj: TJSONObject; Parsed: TJSONValue;
   procedure VerifyFiles(const Key: string);
   var Files: TJSONObject; Checksum: string;
   begin
@@ -60,28 +83,62 @@ begin
   begin Parsed.Free; raise Exception.Create('Invalid index context JSON'); end;
   Obj := TJSONObject(Parsed);
   try
-    if Obj.GetValue<Integer>('schemaVersion') <> 1 then
+    Schema:=Obj.GetValue<Integer>('schemaVersion');
+    ExplicitProfile:=Schema=2;
+    if (Schema<>1) and not ExplicitProfile then
       raise Exception.Create('Unsupported index context schema');
     VerifyFiles('configurationFiles');
     VerifyFiles('includeDependencies');
+    Values:=nil;
+    if Obj.GetValue<TJSONArray>('conditionalValues',nil)<>nil then Values:=Strings('conditionalValues');
+    Switches:=nil;
+    if Obj.GetValue<TJSONArray>('conditionalSwitches',nil)<>nil then Switches:=Strings('conditionalSwitches');
+    if ExplicitProfile and (Obj.GetValue<string>('compilerKind','')<>'explicit') then
+      raise Exception.Create('Explicit source context requires compilerKind=explicit');
     Result := TIndexContext.Create(Obj.GetValue<Double>('compilerVersion'),
       Obj.GetValue<Double>('rtlVersion'), Strings('defines'), Strings('includePaths'),
-      Strings('searchPaths') + Strings('browsingPaths'));
+      Strings('searchPaths') + Strings('browsingPaths'),
+      Obj.GetValue<Boolean>('inheritCompilerDefines',not ExplicitProfile),Switches,Values);
     try
+      var Declarations:=Obj.GetValue<TJSONObject>('externalDeclarations',nil);
+      if Assigned(Declarations) then
+      begin
+        Result.FExternalDeclarations:=TDictionary<string,Boolean>.Create;
+        for var Pair in Declarations do
+        begin
+          if not (Pair.JsonValue is TJSONBool) then
+            raise Exception.Create('External declaration state must be Boolean');
+          var Key:=UpperCase(Pair.JsonString.Value);
+          if Result.FExternalDeclarations.ContainsKey(Key) then
+            raise Exception.Create('Duplicate external declaration identifier');
+          Result.FExternalDeclarations.Add(Key,TJSONBool(Pair.JsonValue).AsBoolean);
+        end;
+      end;
       Result.FWorkspace := Obj.GetValue<string>('workspace');
       Result.FProject := Obj.GetValue<string>('project');
       Result.FPlatform := Obj.GetValue<string>('platform');
+      if ExplicitProfile then
+      begin
+        var CompilerFile:=Obj.GetValue<string>('sourceCompiler');
+        if not TPath.IsPathRooted(CompilerFile) or not FileExists(CompilerFile) then
+          raise Exception.Create('Explicit source context requires an existing absolute source compiler');
+        var Dependencies:=Obj.GetValue<TJSONObject>('configurationFiles',nil);
+        if (Dependencies=nil) or (Dependencies.GetValue(CompilerFile)=nil) then
+          raise Exception.Create('Explicit source compiler must be fingerprinted in configurationFiles');
+        if Obj.GetValue<Boolean>('inheritCompilerDefines',False) then
+          raise Exception.Create('Explicit source context cannot inherit Delphi defines');
+      end;
       if not TPath.IsPathRooted(Result.FWorkspace) or not TPath.IsPathRooted(Result.FProject) or
-         not TPath.IsPathRooted(Obj.GetValue<string>('delphiRoot')) then
+         ((not ExplicitProfile) and not TPath.IsPathRooted(Obj.GetValue<string>('delphiRoot',''))) then
         raise Exception.Create('Index context requires absolute IDE, workspace and project paths');
-      if not SameText(Result.FPlatform, 'Win32') and not SameText(Result.FPlatform, 'Win64') then
+      if not ExplicitProfile and not SameText(Result.FPlatform, 'Win32') and not SameText(Result.FPlatform, 'Win64') then
         raise Exception.Create('Unsupported index context platform');
       for var Path in Result.IncludePaths + Result.SearchPaths do
         if not TPath.IsPathRooted(Path) then
           raise Exception.Create('Index context requires absolute include/search paths');
       for var Define in Result.Defines do
-        if (SameText(Define, 'WIN32') and not SameText(Result.FPlatform, 'Win32')) or
-           (SameText(Define, 'WIN64') and not SameText(Result.FPlatform, 'Win64')) then
+        if not ExplicitProfile and ((SameText(Define, 'WIN32') and not SameText(Result.FPlatform, 'Win32')) or
+           (SameText(Define, 'WIN64') and not SameText(Result.FPlatform, 'Win64'))) then
           raise Exception.Create('Index context contains contradictory platform symbols');
       Result.FFingerprint := LowerCase(THashSHA2.GetHashString(Text));
       Result.FManifest := ExpandFileName(FileName);

@@ -43,7 +43,15 @@ delphi-lookup.
   recovery diagnostics plus an optional selected indexing context in ASTCoverage.
   The core library's custom include-callback contract remains unchanged.
 
-Index content format 11 invalidates older cached hashes for these content changes.
+- Use exact opt-in compiler profiles, copied integer conditional constants and
+  compiler switch states from the pinned DelphiAST context API.
+- Evaluate both signs of `$IFOPT`, preserve non-Boolean states, process Boolean
+  directives/PUSH/POP, and carry state through lookahead and includes.
+- Probe the selected IDE's actual option states and fingerprint explicit source
+  compiler profiles; expose opt-in external declaration facts through the existing
+  lexer resolver without pretending to provide a semantic symbol table.
+
+Index content format 12 invalidates older cached hashes for these content changes.
 Native DelphiLSP remains responsible for compiler semantics; the index provides
 approximate navigation candidates and does not imply compatibility with every
 Pascal dialect.

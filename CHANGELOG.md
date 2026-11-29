@@ -2,6 +2,20 @@
 
 All notable changes to delphi-lookup will be documented in this file.
 
+## 2026-11-29 — Source compiler context
+
+- Fix `$IFOPT` always selecting false. Probe both signs with the selected compiler,
+  distinguish non-Boolean options, and propagate switch state through source
+  directives, includes, lookahead and PUSH/POP.
+- Add explicit standalone source-compiler profiles without implicit Delphi/host
+  symbols, verified integer conditional values and opt-in external declaration facts.
+- Validate/fingerprint the explicit compiler and invalidate indexes after profile
+  changes; content format 12 refreshes conditional AST extraction.
+- Recheck 76 inputs: 11 complete ASTs, 53,921 AST records and 65 explicit full-text
+  fallbacks. All per-profile index counts and SQLite/FTS checks pass, along with
+  32 valid identifier searches. Remaining dependencies/preprocessing/dialect/input
+  cases are documented privately; only anonymous aggregates are published.
+
 ## 2026-11-29 — Fork updates
 
 - Fix contextual `Reference` type aliases, predefined string aliases used as ordinary
@@ -50,7 +64,7 @@ All notable changes to delphi-lookup will be documented in this file.
 - Preserve native statement-fragment assignment references and physical UTF-16
   name selections without treating them as declarations or using synthetic ranges.
 - Reject invalid identifiers and missing expression operands with syntax diagnostics
-  instead of internal AST stack errors. Content format 11 refreshes older hashes.
+  instead of internal AST stack errors. Content format 12 refreshes older hashes.
 - Diagnose malformed character-code prefixes, empty grouped expressions and
   invalid expression arity; release rejected temporary expression clones.
 - Add compact per-file AST diagnostics and explicit context probes to the local

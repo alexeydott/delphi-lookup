@@ -83,7 +83,11 @@ def compiler_defines(root, platform, env, defines, conditional_options):
         version = float(match[1])
         names = sorted(set(PREDEFINED + defines + ['VER' + str(round(version * 10))]))
         source = Path(temp) / 'LookupContextProbe.pas'
-        source.write_text('unit LookupContextProbe; interface\n' + '\n'.join(
+        switch_names = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'
+        switch_probe = '\n'.join(
+            "{$IFOPT %s+}{$MESSAGE HINT 'LOOKUP_SWITCH=%s+'}{$ELSE}{$IFOPT %s-}{$MESSAGE HINT 'LOOKUP_SWITCH=%s-'}{$ELSE}{$MESSAGE HINT 'LOOKUP_SWITCH=%s?'}{$ENDIF}{$ENDIF}" % (name, name, name, name, name)
+            for name in switch_names)
+        source.write_text('unit LookupContextProbe; interface\n' + switch_probe + '\n' + '\n'.join(
             "{$IFDEF %s}{$MESSAGE HINT 'LOOKUP_DEFINE=%s'}{$ENDIF}" % (name, name)
             for name in names) + '\nimplementation end.\n', encoding='ascii')
         command = [str(compiler), '--no-config', '-B', '-H+', '-U' + str(root / 'lib' / platform.lower() / 'release'),
@@ -95,7 +99,10 @@ def compiler_defines(root, platform, env, defines, conditional_options):
         actual = [name.decode() for name in actual]
         if platform.upper() not in actual or ({'WIN32', 'WIN64'} <= set(actual)):
             raise ValueError('Project defines contradict the selected compiler target')
-        return version, actual
+        option_states = sorted(set(value.decode() for value in re.findall(rb'LOOKUP_SWITCH=([A-Z][+?-])', run.stdout + run.stderr)))
+        if len(option_states) != len(switch_names):
+            raise ValueError('Selected compiler could not resolve conditional switches')
+        return version, actual, option_states
 
 
 @dataclass(frozen=True)
@@ -176,10 +183,10 @@ class IndexContext:
         defines = sorted(set(name.upper() for name in defines))
         if any(not re.fullmatch(r'[A-Z_][A-Z0-9_]*', name) for name in defines):
             raise ValueError('Invalid conditional symbol in dccOptions')
-        version, actual = compiler_defines(root, platform, env, defines, conditional_options)
+        version, actual, option_states = compiler_defines(root, platform, env, defines, conditional_options)
         data = dict(schemaVersion=1, delphiRoot=str(root), workspace=str(workspace),
             project=str(project), compilerVersion=version, rtlVersion=version, platform=platform,
-            defines=actual, includePaths=paths(includes), searchPaths=paths(search),
+            defines=actual, inheritCompilerDefines=False, conditionalSwitches=option_states, includePaths=paths(includes), searchPaths=paths(search),
             browsingPaths=paths(settings.get('browsingPaths', [])), unitScopeNames=namespaces,
             compilerSwitches=switches, nativeConfigurationHash=digest(config))
         candidates = [Path(settings_file)] if settings_file else list(workspace.glob('*.delphilsp.json'))

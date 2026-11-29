@@ -90,6 +90,55 @@ class ContextTests(unittest.TestCase):
         self.assertTrue(all(row['mode'] == 'full' and row['error'] == '' for row in rows))
         self.assertTrue(all(row['contextFingerprint'] == context.fingerprint for row in rows))
 
+    def explicit_context(self, **overrides):
+        data = self.context().data
+        compiler = RAD / 'bin/dcc32.exe'
+        import hashlib
+        data.update(schemaVersion=2, compilerKind='explicit', sourceCompiler=str(compiler),
+                    inheritCompilerDefines=False, defines=['PROJECT_FLAG'],
+                    conditionalSwitches=['R+'], conditionalValues=['INPUT_LEVEL=7'],
+                    externalDeclarations={'AvailableExternal': True},
+                    configurationFiles={str(compiler): hashlib.sha256(compiler.read_bytes()).hexdigest()})
+        data.pop('delphiRoot')
+        data.update(overrides)
+        return IndexContext(json.dumps(data, sort_keys=True, separators=(',', ':')))
+
+    def test_explicit_profile_has_no_host_or_delphi_symbol_leakage(self):
+        source = self.files[0]
+        source.write_text('unit Target0; interface '
+            '{$IFDEF UNICODE}invalid !!!{$ENDIF}'
+            '{$IFDEF WIN64}invalid !!!{$ENDIF}'
+            '{$IF (INPUT_LEVEL>=7) and DECLARED(AvailableExternal)}'
+            '{$IFOPT R+}type TExplicitSelected=class end;{$ENDIF}{$IFEND}'
+            'implementation const BodyRetained=1; end.', encoding='utf-8')
+        self.run_index(self.explicit_context())
+        self.assertTrue({'TExplicitSelected', 'BodyRetained'} <= self.names())
+
+    def test_explicit_context_switch_change_invalidates_cached_branches(self):
+        self.files[0].write_text('unit Target0; interface {$IFOPT R+}'
+            'type TChecked=class end;{$ELSE}type TUnchecked=class end;{$ENDIF}'
+            'implementation end.', encoding='utf-8')
+        self.run_index(self.explicit_context())
+        self.assertIn('TChecked', self.names())
+        self.run_index(self.explicit_context(conditionalSwitches=['R-']))
+        self.assertIn('TUnchecked', self.names())
+        self.assertNotIn('TChecked', self.names())
+
+    def test_explicit_context_rejects_unverified_or_inherited_compiler(self):
+        self.run_index(self.explicit_context(inheritCompilerDefines=True), success=False)
+        self.run_index(self.explicit_context(configurationFiles={}), success=False)
+        self.run_index(self.explicit_context(conditionalValues=['TRUE=1']), success=False)
+        self.run_index(self.explicit_context(externalDeclarations={'Example': 'false'}), success=False)
+
+    def test_selected_compiler_switch_probe_reaches_the_ast(self):
+        self.files[0].write_text('unit Target0; interface {$IFOPT O-}'
+            'type TOptimizationOff=class end;{$ELSE}invalid !!!{$ENDIF}'
+            'implementation end.', encoding='utf-8')
+        context = self.context()
+        self.assertIn('O-', context.data['conditionalSwitches'])
+        self.run_index(context)
+        self.assertIn('TOptimizationOff', self.names())
+
     def test_native_fragments_keep_selected_context_and_include_ownership(self):
         fragment = self.root / 'Declarations.pas'
         fragment.write_text('{$I flags.inc}\n{$IFDEF PROJECT_FLAG}{$IFDEF FROM_SELECTED_INCLUDE}\n'

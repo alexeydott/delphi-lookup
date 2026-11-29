@@ -66,6 +66,22 @@ released range-tracking scratch data and independent AST/clone lifetimes.
 
 Implemented parser integrations and their provenance are listed in [UPSTREAM.md](UPSTREAM.md).
 
+### 2026-11-29 — Source compiler context
+
+- Preserve exact source compiler defines without adding host or Delphi symbols.
+  Standalone schema 2 profiles fingerprint the selected compiler and include paths.
+- Evaluate `$IFOPT` using measured positive/negative/non-Boolean states, source
+  Boolean switches and PUSH/POP; preserve state through includes and lookahead.
+- Supply verified integer conditional constants and explicit external declaration
+  facts without treating them as replacement macros or a semantic symbol table.
+- Recheck **76** context-dependent inputs with individual profiles: **11** now
+  produce complete ASTs containing **53,921** records. All **76** isolated indexes
+  match parser counts and pass SQLite/FTS checks; **32** identifier searches pass.
+  The other **65** remain classified by target/include dependencies, compiler
+  preprocessing, dialect syntax or invalid input. Private details stay local.
+- Content format **12** refreshes conditional extraction. Regenerate older context
+  snapshots to obtain measured compiler switches. See [context configuration](docs/INDEX-CONTEXT.md).
+
 ### 2026-11-29 — Fork updates
 
 
@@ -91,7 +107,7 @@ Implemented parser integrations and their provenance are listed in [UPSTREAM.md]
   chains, preserving lexical order and include provenance.
 - Reject absent module headers before building fragment trees; release completed
   source markers and transfer typed constant subtrees without temporary deep copies.
-- Refresh older index hashes through content format 11. See [coverage diagnostics](docs/AST-COVERAGE.md).
+- Refresh older index hashes through content format 12. See [coverage diagnostics](docs/AST-COVERAGE.md).
 
 #### Performance and validation scale (anonymized)
 
@@ -105,7 +121,7 @@ Implemented parser integrations and their provenance are listed in [UPSTREAM.md]
   The complete audit has no process crashes, audit timeouts or internal
   stack/assertion diagnostics. This mixed corpus includes unsupported dialects,
   context-dependent fragments and invalid fixtures; see [coverage interpretation](docs/AST-COVERAGE.md).
-  The latest audit yields indexable AST declarations/references for **52,025**
+  The preceding full-corpus audit yielded indexable AST declarations/references for **52,025**
   inputs. The previous, more permissive include policy yielded **56,325**:
   **15** inputs now gain symbols, while **4,315** lose apparently complete or
   recovered extraction because required includes cannot be resolved. This is an

@@ -209,7 +209,7 @@ source snapshots and context. Reindex saved changes to refresh the graph.
 Unsupported or unavailable graph dependencies use the existing flat fallback;
 native DelphiLSP remains the semantic authority. See docs/SCOPE-GRAPH.md.
 
-Index content format 11 invalidates older hashes for target-size conditionals,
+Index content format 12 invalidates older hashes for target-size conditionals,
 bounded recovery, complete owner replacement, distinct same-line declarations,
 owner-tracked full-text fallback files, strict native fragment recovery, repaired
 contextual type grammar and explicit missing-include validation.
@@ -239,3 +239,10 @@ that parse attempt explicitly; supported partial interfaces and full-text file
 fallbacks remain available. Keep detailed diagnostic reports ignored/local.
 A source compiler's replacement macros, modes and target symbols are not supplied
 by selecting the FPC host compiler used to build DelphiAST.
+
+Selected context snapshots now include measured `conditionalSwitches`; regenerate
+older exports after this update. IFOPT distinguishes on/off/non-Boolean/unknown
+states. Standalone schema 2 supports an explicitly fingerprinted source compiler
+without Delphi/host defines; it does not change the hybrid native IDE. Use verified
+numeric `conditionalValues` and only scope-invariant `externalDeclarations` facts.
+Keep actual compiler profiles and detailed results local. See docs/INDEX-CONTEXT.md.
