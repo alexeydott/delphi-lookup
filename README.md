@@ -41,11 +41,15 @@ released range-tracking scratch data and independent AST/clone lifetimes.
 
 #### Performance and validation scale (anonymized)
 
-- Exercised full indexing and unchanged incremental passes on **23,742 selected
-  `.pas` files (approximately 1.0 GB of raw source)** across private mixed
-  codebases, using Windows x64 Release and FTS5 without embeddings. Separate
-  include-file bytes are outside this size figure; input count does not imply
-  full AST coverage for unsupported dialects or invalid fixtures.
+- A **2026-11-29** inventory of the source trees used for validation contains
+  **38,076 regular `.pas` files (approximately 1.6 GB)** before filtering,
+  without following symbolic links or directory junctions. The timed full and
+  unchanged incremental passes used a **filtered subset of 23,742 `.pas` files
+  (approximately 1.0 GB)** after backup/build exclusions, generated-file filtering,
+  exact-content deduplication and library-version selection. Both sizes describe
+  raw `.pas` bytes and exclude separate include files. The measurements below
+  refer to the selected subset, using Windows x64 Release and FTS5 without
+  embeddings; the input count includes unsupported dialects and invalid fixtures.
 - In a staged full-run comparison, the maximum OS working-set peak decreased by
   approximately **54%**, the maximum sampled private-byte peak by **62%**, total
   measured indexer run time by **18%**, and logical process write volume by **16%**. This
