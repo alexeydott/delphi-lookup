@@ -66,7 +66,7 @@ class ASTCoverageTest(unittest.TestCase):
     def test_comment_recovery_preserves_original_text_and_lines(self):
         symbol = self.symbols('Comment.pas')['TComment']
         self.assertEqual(symbol['line'], 3)
-        self.assertEqual(symbol['content'].strip(), 'type TComment = class end;')
+        self.assertEqual(symbol['content'].strip(), 'TComment = class end;')
 
     def test_template_declarations_are_real_and_no_synthetic_unit_leaks(self):
         symbols = self.symbols('Template.pas')

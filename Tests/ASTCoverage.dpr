@@ -4,6 +4,7 @@ program ASTCoverage;
 
 uses
   System.SysUtils, System.Classes, System.JSON, System.IOUtils,
+  DelphiAST.Source,
   uASTProcessor in '..\uASTProcessor.pas',
   uFolderScanner in '..\uFolderScanner.pas',
   uIndexFileFilter in '..\uIndexFileFilter.pas';
@@ -50,7 +51,7 @@ begin
         else
         begin
           Mode := 'full';
-          Content := Lines.Text;
+          Content := ReadSourceFile(Path);
         end;
         Parsed := TParsedFile.Create(Path, Content);
         try
@@ -70,6 +71,8 @@ begin
               Symbol.AddPair('kind', TJSONNumber.Create(Ord(Chunks[K].ChunkType)));
               Symbol.AddPair('line', TJSONNumber.Create(Chunks[K].StartLine));
               Symbol.AddPair('content', Chunks[K].Content);
+              if Chunks[K].SourceSpansJSON<>'' then Symbol.AddPair('sourceSpans',TJSONObject.ParseJSONValue(Chunks[K].SourceSpansJSON));
+              if Chunks[K].SelectionSpanJSON<>'' then Symbol.AddPair('selectionSpan',TJSONObject.ParseJSONValue(Chunks[K].SelectionSpanJSON));
               Symbol.AddPair('declaration', TJSONBool.Create(Chunks[K].IsDeclaration));
               Names.AddElement(Symbol);
             end;

@@ -139,7 +139,7 @@ type
 
 implementation
 
-uses uIndexFileFilter;
+uses uIndexFileFilter, DelphiAST.Source;
 
 { TParallelParsedFile }
 
@@ -485,8 +485,6 @@ begin
 end;
 
 function TParallelFolderScanner.ProcessPascalFile(const AFilePath: string): string;
-var
-  FileContent: TStringList;
 begin
   Result := '';
 
@@ -494,15 +492,7 @@ begin
     if not FileExists(AFilePath) then
       Exit;
 
-    FileContent := TStringList.Create;
-    try
-      FileContent.LoadFromFile(AFilePath);
-
-      // AST extraction needs implementation declarations in every search mode.
-      Result := FileContent.Text;
-    finally
-      FileContent.Free;
-    end;
+    Result := ReadSourceFile(AFilePath);
 
   except
     on E: Exception do

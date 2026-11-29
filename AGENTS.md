@@ -162,3 +162,17 @@ Existing tool names/field meanings stay stable within API 2.x; new optional
 fields may be added. Treat `apiVersion`, selected workspace/IDE, provenance,
 index readiness and restart counters as explicit session state. Use a separate
 connection for another project or switch deliberately with `delphi_connect`.
+
+### AST source ranges
+
+AST `SourceSpans` and `SelectionSpan` use half-open decoded UTF-16 offsets and
+zero-based UTF-16 positions. Preserve original line endings when supplying source
+or includes. Nodes crossing includes contain ordered physical segments; never
+combine their endpoints into a single-file range. Clone and binary serialization
+preserve this metadata; legacy caches can have unknown ranges.
+
+Index format 4 records physical ranges and the parsing owner separately. Refresh
+older indexes to populate ranges. Updating an owner also removes its include-derived
+records. Navigation uses name selections; document symbols use complete single-file
+ranges when available. Indexed navigation remains approximate. See
+[the source-range contract](docs/SOURCE-RANGES.md).

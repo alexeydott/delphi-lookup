@@ -29,6 +29,7 @@ type
     FFramework: string;
     FStartLine: Integer;
     FEndLine: Integer;
+    FSourceSpansJSON, FSelectionSpanJSON: string;
     FIsDeclaration: Boolean;
   public
     constructor Create;
@@ -51,6 +52,8 @@ type
     property Framework: string read FFramework write FFramework;
     property StartLine: Integer read FStartLine write FStartLine;
     property EndLine: Integer read FEndLine write FEndLine;
+    property SourceSpansJSON: string read FSourceSpansJSON write FSourceSpansJSON;
+    property SelectionSpanJSON: string read FSelectionSpanJSON write FSelectionSpanJSON;
     property IsDeclaration: Boolean read FIsDeclaration write FIsDeclaration;
   end;
 

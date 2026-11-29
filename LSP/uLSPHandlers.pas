@@ -56,6 +56,8 @@ type
     function ReadFileContent(const AFilePath: string): string;
     function CreateLocationJSON(const AFilePath: string; ALine: Integer; ACharacter: Integer = 0): TJSONObject;
     function CreateRangeJSON(AStartLine, AStartChar, AEndLine, AEndChar: Integer): TJSONObject;
+    function ResultRange(AResult: TSearchResult; Full: Boolean): TJSONObject;
+    function ResultLocation(AResult: TSearchResult): TJSONObject;
     function SearchResultToSymbolInfo(AResult: TSearchResult): TJSONObject;
     function SearchResultToDocumentSymbol(AResult: TSearchResult): TJSONObject;
 
@@ -76,7 +78,7 @@ type
 
 implementation
 
-uses
+uses DelphiAST.Source,
   System.Variants,
   uPositionResolver,
   uConfig;
@@ -335,9 +337,56 @@ function TLSPServer.ReadFileContent(const AFilePath: string): string;
 begin
   if FDocuments.TryGetValue(LowerCase(AFilePath), Result) then Exit;
   if FileExists(AFilePath) then
-    Result := TFile.ReadAllText(AFilePath)
+    Result := ReadSourceFile(AFilePath)
   else
     Result := '';
+end;
+
+function TLSPServer.ResultRange(AResult: TSearchResult; Full: Boolean): TJSONObject;
+var Meta, Item: TJSONObject; Segments: TJSONArray; Parsed: TJSONValue;
+begin
+  if Full then Result:=CreateRangeJSON(AResult.StartLine-1,0,AResult.EndLine-1,0)
+  else Result:=CreateRangeJSON(AResult.StartLine-1,0,AResult.StartLine-1,0);
+  Meta:=nil; Parsed:=nil;
+  try
+    try
+    if Full then
+    begin
+      Parsed:=TJSONObject.ParseJSONValue(AResult.SourceSpansJSON);
+      if Parsed is TJSONObject then Meta:=TJSONObject(Parsed);
+      if Assigned(Meta) then
+      begin
+        Segments:=Meta.GetValue<TJSONArray>('segments',nil);
+        if Assigned(Segments) and (Segments.Count=1) then Item:=Segments.Items[0] as TJSONObject
+        else Item:=nil;
+      end
+      else Item:=nil;
+    end
+    else
+    begin
+      Parsed:=TJSONObject.ParseJSONValue(AResult.SelectionSpanJSON);
+      if Parsed is TJSONObject then Meta:=TJSONObject(Parsed); Item:=Meta;
+    end;
+    if Assigned(Item) and SameText(Item.GetValue<string>('fileName'),AResult.FilePath) then
+    begin
+      var Start:=Item.GetValue<TJSONObject>('start'); var Finish:=Item.GetValue<TJSONObject>('end');
+      var Range:=CreateRangeJSON(Start.GetValue<Integer>('line'),Start.GetValue<Integer>('character'),
+        Finish.GetValue<Integer>('line'),Finish.GetValue<Integer>('character'));
+      Result.Free; Result:=Range;
+    end
+    else if Full then
+    begin Result.Free; Result:=ResultRange(AResult,False); end;
+    except
+      // Invalid optional cache metadata falls back to legacy line positions.
+    end;
+  finally Parsed.Free; end;
+end;
+
+function TLSPServer.ResultLocation(AResult: TSearchResult): TJSONObject;
+begin
+  Result:=TJSONObject.Create;
+  Result.AddPair('uri',FilePathToURI(AResult.FilePath));
+  Result.AddPair('range',ResultRange(AResult,False));
 end;
 
 function TLSPServer.CreateLocationJSON(const AFilePath: string; ALine: Integer; ACharacter: Integer): TJSONObject;
@@ -398,7 +447,7 @@ begin
     try
       Result.Free;
       // Convert to 0-indexed for LSP (database is 1-indexed)
-      Result := CreateLocationJSON(SearchResult.FilePath, SearchResult.StartLine - 1, 0);
+      Result := ResultLocation(SearchResult);
     finally
       SearchResult.Free;
     end;
@@ -514,15 +563,13 @@ begin
   Kind := Integer(SymbolTypeToLSPKind(AResult.SymbolType));
 
   // Create range (convert from 1-indexed to 0-indexed)
-  Range := CreateRangeJSON(
-    AResult.StartLine - 1, 0,
-    AResult.EndLine - 1, 0);
+  Range := ResultRange(AResult,True);
 
   Result := TJSONObject.Create;
   Result.AddPair('name', AResult.Name);
   Result.AddPair('kind', TJSONNumber.Create(Kind));
   Result.AddPair('range', Range);
-  Result.AddPair('selectionRange', TJSONObject(Range.Clone));
+  Result.AddPair('selectionRange', ResultRange(AResult,False));
 
   if AResult.ParentClass <> '' then
     Result.AddPair('detail', AResult.ParentClass + '.' + AResult.Name);
@@ -535,10 +582,7 @@ var
 begin
   Kind := Integer(SymbolTypeToLSPKind(AResult.SymbolType));
 
-  Location := CreateLocationJSON(
-    AResult.FilePath,
-    AResult.StartLine - 1,  // Convert to 0-indexed
-    0);
+  Location := ResultLocation(AResult);
 
   Result := TJSONObject.Create;
   Result.AddPair('name', AResult.Name);

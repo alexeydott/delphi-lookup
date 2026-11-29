@@ -6,6 +6,9 @@ All notable changes to delphi-lookup will be documented in this file.
 
 ### Added
 
+- Physical AST source spans and name selections, including ordered include-file
+  segments and UTF-16 positions. Index and LSP results retain exact ranges and
+  the source owner of declarations produced by includes.
 - One immutable IDE/project context throughout background indexing, including
   compiler-derived defines, target platform and ordered include/search/browsing
   paths. Context and include changes invalidate derived index data.
@@ -47,6 +50,9 @@ All notable changes to delphi-lookup will be documented in this file.
 
 ### Fixed
 
+- Include-derived records are refreshed by their owning source module. Shared
+  includes retain separate owners, and cross-file declarations retain physical
+  segments instead of combining coordinates from different files.
 - Rapid source edits are detected using subsecond timestamps and file sizes
   before incremental content checks. Context-bound databases reject unbound
   writers and invalidate derived data after target, define, path or include changes.

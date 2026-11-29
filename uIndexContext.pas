@@ -120,7 +120,14 @@ begin
       if Stored <> '' then raise Exception.Create('Context-bound database requires --index-context');
       Exit;
     end;
-    if Stored = Context.Fingerprint then Exit;
+    if Stored = Context.Fingerprint then
+    begin
+      Query.Open('SELECT 1 FROM pragma_table_info(''symbols'') WHERE name=''owner_file_path''');
+      try
+        // Pre-span project caches cannot identify the owners of include symbols.
+        if not Query.Eof then Exit;
+      finally Query.Close; end;
+    end;
     if Stored = '' then
       raise Exception.Create('Use a new dedicated database for the selected index context');
     if not SameText(Value('index_context_workspace'), Context.Workspace) or

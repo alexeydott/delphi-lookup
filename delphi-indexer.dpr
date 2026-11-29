@@ -46,6 +46,7 @@ uses
   uCHMExtractor in 'uCHMExtractor.pas',
   uCHMParser in 'uCHMParser.pas',
   uDocChunker in 'uDocChunker.pas',
+  DelphiAST.Source,
   SimpleParser.Lexer in 'DelphiAST\Source\SimpleParser\SimpleParser.Lexer.pas',
   SimpleParser.Lexer.Types in 'DelphiAST\Source\SimpleParser\SimpleParser.Lexer.Types.pas',
   SimpleParser in 'DelphiAST\Source\SimpleParser\SimpleParser.pas',
@@ -1829,13 +1830,7 @@ begin
         FilePath := ChangedFiles[I];
         try
           // Load file content
-          var FileLines := TStringList.Create;
-          try
-            FileLines.LoadFromFile(FilePath);
-            FileContent := FileLines.Text;
-          finally
-            FileLines.Free;
-          end;
+          FileContent := ReadSourceFile(FilePath);
 
           ParsedFile := TParsedFile.Create(FilePath, FileContent);
           ParsedFiles.AddObject(FilePath, ParsedFile);
@@ -1908,7 +1903,7 @@ begin
             try
               RemoveQuery.SQL.Text :=
                 'DELETE FROM vec_embeddings WHERE symbol_id IN ' +
-                '(SELECT id FROM symbols WHERE file_path = :file_path)';
+                '(SELECT id FROM symbols WHERE (file_path = :file_path OR owner_file_path = :file_path))';
               RemoveQuery.ParamByName('file_path').AsWideString := ChangedFiles[I];
               RemoveQuery.ExecSQL;
             except
@@ -1919,7 +1914,7 @@ begin
             try
               RemoveQuery.SQL.Text :=
                 'DELETE FROM symbols_fts WHERE rowid IN ' +
-                '(SELECT id FROM symbols WHERE file_path = :file_path)';
+                '(SELECT id FROM symbols WHERE (file_path = :file_path OR owner_file_path = :file_path))';
               RemoveQuery.ParamByName('file_path').AsWideString := ChangedFiles[I];
               RemoveQuery.ExecSQL;
             except
@@ -1927,7 +1922,7 @@ begin
             end;
 
             // Delete symbols
-            RemoveQuery.SQL.Text := 'DELETE FROM symbols WHERE file_path = :file_path';
+            RemoveQuery.SQL.Text := 'DELETE FROM symbols WHERE (file_path = :file_path OR owner_file_path = :file_path)';
             RemoveQuery.ParamByName('file_path').AsWideString := ChangedFiles[I];
             RemoveQuery.ExecSQL;
           finally

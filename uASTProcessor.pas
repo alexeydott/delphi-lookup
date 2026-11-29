@@ -8,7 +8,7 @@ uses
   System.Generics.Collections,
   System.RegularExpressions,
   DelphiAST,
-  DelphiAST.Context,
+  DelphiAST.Context, DelphiAST.Source, System.JSON,
   DelphiAST.Classes,
   DelphiAST.Consts,
   DelphiAST.SimpleParserEx,
@@ -48,6 +48,7 @@ type
     FFileName: string;
     FStartLine: Integer;
     FEndLine: Integer;
+    FSourceSpansJSON, FSelectionSpanJSON, FOwnerFileName: string;
     FComments: string;
     FParentClass: string;
     FImplementedInterfaces: TStringList;
@@ -69,6 +70,9 @@ type
     property FileName: string read FFileName write FFileName;
     property StartLine: Integer read FStartLine write FStartLine;
     property EndLine: Integer read FEndLine write FEndLine;
+    property OwnerFileName: string read FOwnerFileName write FOwnerFileName;
+    property SourceSpansJSON: string read FSourceSpansJSON write FSourceSpansJSON;
+    property SelectionSpanJSON: string read FSelectionSpanJSON write FSelectionSpanJSON;
     property Comments: string read FComments write FComments;
     property ParentClass: string read FParentClass write FParentClass;
     property ImplementedInterfaces: TStringList read FImplementedInterfaces;
@@ -88,9 +92,10 @@ type
     FRootFile: string;
     FSources: TObjectDictionary<string, TStringList>;
     FContext: TPasParserContext;
+    FSnapshots: TDictionary<string,string>;
   public
     constructor Create(const ARootFile: string; ASources: TObjectDictionary<string, TStringList>;
-      AContext: TPasParserContext = nil);
+      AContext: TPasParserContext = nil; ASnapshots: TDictionary<string,string> = nil);
     function GetIncludeFileContent(const ParentFileName, IncludeName: string;
       out Content: string; out FileName: string): Boolean;
   end;
@@ -100,6 +105,7 @@ type
   TASTProcessor = class
   private
     FSourceLines: TStringList;
+    FSourceTexts: TDictionary<string,string>;
     FLastParseError: string;
     FSourceFileName: string;
     FIncludedSources: TObjectDictionary<string, TStringList>;
@@ -125,6 +131,7 @@ type
     procedure ProcessVarNode(Node: TSyntaxNode; const FileName, SourceCode: string;
       Comments: TObjectList<TCommentNode>; Chunks: TCodeChunkList);
 
+    procedure ApplyNodeSource(Chunk: TCodeChunk; Node: TSyntaxNode);
     function ExtractNodeContent(Node: TSyntaxNode; const SourceCode: string): string;
     function GetNodeName(Node: TSyntaxNode): string;
     function GetParentClassName(Node: TSyntaxNode): string;
@@ -209,9 +216,10 @@ end;
 { TIncludeHandler }
 
 constructor TIncludeHandler.Create(const ARootFile: string; ASources: TObjectDictionary<string, TStringList>;
-  AContext: TPasParserContext);
+  AContext: TPasParserContext; ASnapshots: TDictionary<string,string>);
 begin
   inherited Create;
+  FSnapshots := ASnapshots;
   FRootFile := ARootFile;
   FContext := AContext;
   FSources := ASources;
@@ -251,13 +259,18 @@ begin
       end;
       if not TFile.Exists(Candidate) then Continue;
       var Lines: TStringList;
+      if not Assigned(FSnapshots) or not FSnapshots.TryGetValue(Candidate,Content) then
+      begin
+        Content:=ReadSourceFile(Candidate);
+        if Assigned(FSnapshots) then FSnapshots.AddOrSetValue(Candidate,Content);
+      end;
       if not FSources.TryGetValue(Candidate, Lines) then
       begin
         Lines := TStringList.Create;
-        try Lines.LoadFromFile(Candidate); FSources.Add(Candidate, Lines);
+        try Lines.Text:=Content; FSources.Add(Candidate, Lines);
         except Lines.Free; raise; end;
       end;
-      Content := Lines.Text; FileName := Candidate; Exit(True);
+      FileName := Candidate; Exit(True);
     end;
   finally Directories.Free; end;
 end;
@@ -268,6 +281,7 @@ constructor TASTProcessor.Create(AContext: TPasParserContext);
 begin
   inherited Create;
   FContext := AContext;
+  FSourceTexts := TDictionary<string,string>.Create;
   FMethodDeclarations := TDictionary<string, TCodeChunk>.Create;
   FSourceLines := TStringList.Create;
   FIncludedSources := TObjectDictionary<string, TStringList>.Create([doOwnsValues]);
@@ -275,6 +289,7 @@ end;
 
 destructor TASTProcessor.Destroy;
 begin
+  FSourceTexts.Free;
   FSourceLines.Free;
   FIncludedSources.Free;
   FMethodDeclarations.Free;
@@ -366,6 +381,52 @@ begin
   end;
 end;
 
+function SourceSpanJSON(const Span: TSourceSpan): TJSONObject;
+begin
+  Result:=TJSONObject.Create;
+  Result.AddPair('fileName',Span.FileName);
+  Result.AddPair('sourceId',TJSONNumber.Create(Span.SourceId));
+  Result.AddPair('startOffset',TJSONNumber.Create(Span.StartOffset));
+  Result.AddPair('endOffset',TJSONNumber.Create(Span.EndOffset));
+  var Start:=TJSONObject.Create; Start.AddPair('line',TJSONNumber.Create(Span.StartLine));
+  Start.AddPair('character',TJSONNumber.Create(Span.StartCharacter)); Result.AddPair('start',Start);
+  var Finish:=TJSONObject.Create; Finish.AddPair('line',TJSONNumber.Create(Span.EndLine));
+  Finish.AddPair('character',TJSONNumber.Create(Span.EndCharacter)); Result.AddPair('end',Finish);
+  Result.AddPair('startSequence',TJSONNumber.Create(Span.StartSequence));
+  Result.AddPair('endSequence',TJSONNumber.Create(Span.EndSequence));
+end;
+
+procedure TASTProcessor.ApplyNodeSource(Chunk: TCodeChunk; Node: TSyntaxNode);
+const Kinds: array[TSourceRangeKind] of string=('unknown','token','exact','derived','partial');
+var Spans: TSourceSpans; Selection: TSourceSpan; Obj: TJSONObject; Segments: TJSONArray;
+begin
+  Chunk.OwnerFileName:=FSourceFileName;
+  if FFragmentMode then Exit;
+  Spans:=Node.SourceSpans; if Length(Spans)=0 then Exit;
+  Obj:=TJSONObject.Create;
+  try
+    Obj.AddPair('kind',Kinds[Node.SourceRangeKind]); Segments:=TJSONArray.Create;
+    Obj.AddPair('positionEncoding','utf-16');
+    Obj.AddPair('segments',Segments);
+    for var Span in Spans do Segments.AddElement(SourceSpanJSON(Span));
+    Chunk.SourceSpansJSON:=Obj.ToJSON;
+  finally Obj.Free; end;
+  Selection:=Node.SelectionSpan;
+  if Selection.IsValid then
+  begin
+    Obj:=SourceSpanJSON(Selection);
+    try Chunk.SelectionSpanJSON:=Obj.ToJSON; finally Obj.Free; end;
+    Chunk.FileName:=Selection.FileName;
+    Chunk.StartLine:=Selection.StartLine+1;
+  end;
+  if Length(Spans)=1 then
+  begin
+    Chunk.EndLine:=Spans[0].EndLine+1;
+    if (Spans[0].EndCharacter=0) and (Spans[0].EndOffset>Spans[0].StartOffset) then
+      Chunk.EndLine:=Chunk.EndLine-1;
+  end;
+end;
+
 function TASTProcessor.ExtractNodeContent(Node: TSyntaxNode; const SourceCode: string): string;
 var
   Lines: TStringList;
@@ -377,6 +438,19 @@ begin
   if not Assigned(Node) then
     Exit;
     
+  if not FFragmentMode and (Length(Node.SourceSpans)>0) then
+  begin
+    for var Span in Node.SourceSpans do
+    begin
+      var Text: string;
+      if not FSourceTexts.TryGetValue(Span.FileName,Text) then
+      begin Result:=''; Break; end;
+      if Result<>'' then Result:=Result+sLineBreak;
+      Result:=Result+Copy(Text,Span.StartOffset+1,Span.EndOffset-Span.StartOffset);
+    end;
+    if Result<>'' then Exit;
+  end;
+
   StartLine := Node.Line;
   EndLine := StartLine;
   
@@ -471,6 +545,7 @@ begin
   else
     Chunk.EndLine := Node.Line;
   Chunk.Content := ExtractNodeContent(Node, SourceCode);
+  ApplyNodeSource(Chunk,Node);
   Chunk.Comments := AssociateComments(Node, Comments);
   Chunk.ParentClass := GetParentClassName(Node);
   var TempInterfaces := GetImplementedInterfaces(Node);
@@ -501,6 +576,7 @@ begin
   else
     Chunk.EndLine := Node.Line;
   Chunk.Content := ExtractNodeContent(Node, SourceCode);
+  ApplyNodeSource(Chunk,Node);
   Chunk.Comments := AssociateComments(Node, Comments);
   Chunk.Visibility := GetVisibilityFromNode(Node);
   
@@ -537,6 +613,7 @@ begin
   else
     Chunk.EndLine := Node.Line;
   Chunk.Content := ExtractNodeContent(Node, SourceCode);
+  ApplyNodeSource(Chunk,Node);
   Chunk.Comments := AssociateComments(Node, Comments);
   Chunk.Visibility := GetVisibilityFromNode(Node);
 
@@ -589,6 +666,7 @@ begin
   else
     Chunk.EndLine := Node.Line;
   Chunk.Content := ExtractNodeContent(Node, SourceCode);
+  ApplyNodeSource(Chunk,Node);
   Chunk.Comments := AssociateComments(Node, Comments);
   Chunk.Visibility := GetVisibilityFromNode(Node);
 
@@ -614,6 +692,7 @@ begin
   else
     Chunk.EndLine := Node.Line;
   Chunk.Content := ExtractNodeContent(Node, SourceCode);
+  ApplyNodeSource(Chunk,Node);
   Chunk.Comments := AssociateComments(Node, Comments);
   Chunk.Visibility := GetVisibilityFromNode(Node);
 
@@ -639,6 +718,7 @@ begin
   else
     Chunk.EndLine := Node.Line;
   Chunk.Content := ExtractNodeContent(Node, SourceCode);
+  ApplyNodeSource(Chunk,Node);
   Chunk.Comments := AssociateComments(Node, Comments);
   Chunk.Visibility := GetVisibilityFromNode(Node);
 
@@ -749,7 +829,9 @@ begin
   try
     StringStream := TStringStream.Create(AContent, TEncoding.UTF8);
     try
-      IncludeHandler := TIncludeHandler.Create(AFilePath, FIncludedSources, FContext);
+      if AOriginalContent<>'' then FSourceTexts.AddOrSetValue(AFilePath,AOriginalContent)
+      else FSourceTexts.AddOrSetValue(AFilePath,AContent);
+      IncludeHandler := TIncludeHandler.Create(AFilePath, FIncludedSources, FContext, FSourceTexts);
       Builder.IncludeHandler := IncludeHandler;
       if Assigned(FContext) then FContext.ApplyTo(Builder)
       else Builder.InitDefinesDefinedByCompiler;
@@ -794,6 +876,7 @@ begin
               end;
             UnitChunk.EndLine := UnitChunk.StartLine;
             UnitChunk.Content := FSourceLines[UnitChunk.StartLine - 1];
+            ApplyNodeSource(UnitChunk,SyntaxTree);
             TempChunks.Add(UnitChunk);
           end;
           for J := 0 to Length(SyntaxTree.ChildNodes) - 1 do
@@ -807,6 +890,7 @@ begin
             end;
             ProcessNode(ChildNode, AFilePath, AContent, Builder.Comments, TempChunks);
           end;
+          for var Chunk in TempChunks do Chunk.OwnerFileName:=AFilePath;
           // Parse succeeded - transfer ownership
           AChunks := TempChunks;
           TempChunks := nil;
@@ -950,6 +1034,7 @@ begin
   FLastFullParseError := '';
   FLastParseMode := 'failed';
   FIncludedSources.Clear;
+  FSourceTexts.Clear;
   if not Assigned(AParsedFile) then
   begin
     Result := TCodeChunkList.Create;

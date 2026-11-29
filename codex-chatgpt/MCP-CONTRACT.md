@@ -44,6 +44,14 @@ status. `delphi_search` always returns `backend: "index"`,
 `approximate: true`, a `results` array of LSP SymbolInformation records, and the
 current `status`. It does not assert compiler binding.
 
+Indexed symbol records may include additive `sourceSpans`, `sourceRangeKind`
+and `sourceOwner` fields. Physical segments carry half-open UTF-16 offsets and
+zero-based positions; locations select the identifier name. Document symbols use
+a complete single-file range when available. Segments crossing includes remain
+separate. Missing legacy metadata falls back to line-only positions. See
+[source ranges](../docs/SOURCE-RANGES.md). These fields do not change API 2.x
+or the approximate nature of indexed navigation.
+
 ## Status and session boundaries
 
 Status includes `apiVersion`, the selected IDE/native executable/compiler DLL,

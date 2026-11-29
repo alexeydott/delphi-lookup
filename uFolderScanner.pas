@@ -42,7 +42,7 @@ function TruncateAtImplementation(const AContent: string): string;
 
 implementation
 
-uses uIndexFileFilter;
+uses uIndexFileFilter, DelphiAST.Source;
 
 { TParsedFile }
 
@@ -217,8 +217,6 @@ begin
 end;
 
 function TFolderScanner.ProcessPascalFile(const AFilePath: string): string;
-var
-  FileContent: TStringList;
 begin
   Result := '';
 
@@ -226,17 +224,8 @@ begin
     if not FileExists(AFilePath) then
       Exit;
 
-    // Use TStringList.LoadFromFile which has better encoding detection
-    // It handles UTF-8 with BOM, ANSI/ISO-8859-1, and other encodings automatically
-    FileContent := TStringList.Create;
-    try
-      FileContent.LoadFromFile(AFilePath);
-
-      // AST extraction needs implementation declarations in every search mode.
-      Result := FileContent.Text;
-    finally
-      FileContent.Free;
-    end;
+    // Preserve decoded source and physical line endings for AST offsets.
+    Result := ReadSourceFile(AFilePath);
 
   except
     on E: Exception do

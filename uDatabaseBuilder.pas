@@ -44,6 +44,7 @@ type
     Visibility: string;
     StartLine: Integer;
     EndLine: Integer;
+    SourceSpansJSON, SelectionSpanJSON, OwnerFileName: string;
     IsDeclaration: Boolean;
 
     // Classification
@@ -567,6 +568,9 @@ begin
         visibility TEXT,
         start_line INTEGER,
         end_line INTEGER,
+        source_spans TEXT,
+        selection_span TEXT,
+        owner_file_path TEXT NOT NULL DEFAULT '',
         content_type TEXT NOT NULL DEFAULT 'code',
         source_category TEXT NOT NULL DEFAULT 'user',
         framework TEXT,
@@ -585,7 +589,7 @@ begin
         -- start_line, all overloads sharing (name, file_path, type) would
         -- collapse to a single row under INSERT OR REPLACE — TableMax.Query.pas
         -- had 4 CrearQuery overloads at lines 150-153 but only one row.
-        UNIQUE(name, file_path, type, start_line)
+        UNIQUE(name, file_path, type, start_line, owner_file_path)
       )
     ''';
     FQuery.ExecSQL;
@@ -970,7 +974,7 @@ var
 begin
   try
     // Get count of symbols to be deleted (for reporting)
-    FQuery.SQL.Text := 'SELECT COUNT(*) as cnt FROM symbols WHERE file_path = :file_path';
+    FQuery.SQL.Text := 'SELECT COUNT(*) as cnt FROM symbols WHERE (file_path = :file_path OR owner_file_path = :file_path)';
     FQuery.ParamByName('file_path').AsWideString := AFilePath;
     FQuery.Open;
     DeletedSymbols := FQuery.FieldByName('cnt').AsInteger;
@@ -986,7 +990,7 @@ begin
     FQuery.SQL.Text := '''
       DELETE FROM vec_embeddings
       WHERE symbol_id IN (
-        SELECT id FROM symbols WHERE file_path = :file_path
+        SELECT id FROM symbols WHERE (file_path = :file_path OR owner_file_path = :file_path)
       )
     ''';
     FQuery.ParamByName('file_path').AsWideString := AFilePath;
@@ -997,7 +1001,7 @@ begin
       FQuery.SQL.Text := '''
         DELETE FROM symbols_fts
         WHERE rowid IN (
-          SELECT id FROM symbols WHERE file_path = :file_path
+          SELECT id FROM symbols WHERE (file_path = :file_path OR owner_file_path = :file_path)
         )
       ''';
       FQuery.ParamByName('file_path').AsWideString := AFilePath;
@@ -1007,7 +1011,7 @@ begin
     end;
 
     // Remove symbols (after FTS and embeddings are cleaned up)
-    FQuery.SQL.Text := 'DELETE FROM symbols WHERE file_path = :file_path';
+    FQuery.SQL.Text := 'DELETE FROM symbols WHERE (file_path = :file_path OR owner_file_path = :file_path)';
     FQuery.ParamByName('file_path').AsWideString := AFilePath;
     FQuery.ExecSQL;
 
@@ -1417,13 +1421,13 @@ begin
         name, full_name, type, file_path, content, enriched_text,
         spanish_terms, domain_tags, comments,
         parent_class, implemented_interfaces, visibility,
-        start_line, end_line, content_type, source_category, framework,
+        start_line, end_line, source_spans, selection_span, owner_file_path, content_type, source_category, framework,
         is_declaration, content_hash
       ) VALUES (
         :name, :full_name, :type, :file_path, :content, :enriched_text,
         :spanish_terms, :domain_tags, :comments,
         :parent_class, :implemented_interfaces, :visibility,
-        :start_line, :end_line, :content_type, :source_category, :framework,
+        :start_line, :end_line, :source_spans, :selection_span, :owner_file_path, :content_type, :source_category, :framework,
         :is_declaration, :content_hash
       )
     ''';
@@ -1442,6 +1446,10 @@ begin
     FQuery.ParamByName('visibility').AsWideString := AChunk.Visibility;
     FQuery.ParamByName('start_line').AsInteger := AChunk.StartLine;
     FQuery.ParamByName('end_line').AsInteger := AChunk.EndLine;
+    FQuery.ParamByName('source_spans').AsWideString := AChunk.SourceSpansJSON;
+    FQuery.ParamByName('selection_span').AsWideString := AChunk.SelectionSpanJSON;
+    if AChunk.OwnerFileName<>'' then FQuery.ParamByName('owner_file_path').AsWideString:=AChunk.OwnerFileName
+    else FQuery.ParamByName('owner_file_path').AsWideString:=AChunk.FileName;
     FQuery.ParamByName('content_type').AsWideString := FContentType;
     FQuery.ParamByName('source_category').AsWideString := FSourceCategory;
 
@@ -2144,10 +2152,12 @@ begin
 
   // Migrate UNIQUE(name,file_path,type) → UNIQUE(name,file_path,type,start_line)
   // so overloaded symbols at different lines coexist instead of overwriting each other.
+  MigrateIndexFormat(FConnection); // add source metadata before preserving it in a table rebuild
   MigrateUniqueConstraintForOverloads;
 
   // Invalidate hashes of databases indexed with an older content format
   MigrateIndexFormat(FConnection);
+  FConnection.ExecSQL('CREATE INDEX IF NOT EXISTS idx_symbols_owner ON symbols(owner_file_path)');
 end;
 
 procedure TDatabaseBuilder.MigrateQueryLogToCache;
@@ -2367,13 +2377,14 @@ begin
     FQuery.Close;
   end;
 
-  if Pos('UNIQUE(name, file_path, type, start_line)', CurrentSchema) > 0 then
+  if Pos('UNIQUE(name, file_path, type, start_line, owner_file_path)', CurrentSchema) > 0 then
   begin
     WriteLn('symbols UNIQUE constraint already includes start_line — skipping overload migration');
     Exit;
   end;
 
-  if Pos('UNIQUE(name, file_path, type)', CurrentSchema) = 0 then
+  if (Pos('UNIQUE(name, file_path, type)', CurrentSchema) = 0) and
+     (Pos('UNIQUE(name, file_path, type, start_line)', CurrentSchema) = 0) then
   begin
     // Unknown schema variant — abort to avoid data loss
     WriteLn('Warning: symbols table has an unexpected UNIQUE clause, overload migration skipped.');
@@ -2411,6 +2422,9 @@ begin
         visibility TEXT,
         start_line INTEGER,
         end_line INTEGER,
+        source_spans TEXT,
+        selection_span TEXT,
+        owner_file_path TEXT NOT NULL DEFAULT '',
         content_type TEXT NOT NULL DEFAULT 'code',
         source_category TEXT NOT NULL DEFAULT 'user',
         framework TEXT,
@@ -2424,7 +2438,7 @@ begin
         content_hash TEXT,
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
 
-        UNIQUE(name, file_path, type, start_line)
+        UNIQUE(name, file_path, type, start_line, owner_file_path)
       )
     ''';
     FQuery.ExecSQL;
@@ -2439,6 +2453,7 @@ begin
         id, name, full_name, type, file_path, content, enriched_text,
         spanish_terms, domain_tags, comments, parent_class,
         implemented_interfaces, visibility, start_line, end_line,
+        source_spans, selection_span, owner_file_path,
         content_type, source_category, framework, platforms,
         delphi_version, introduced_version, deprecated_version,
         is_declaration, is_inherited, inherited_from, content_hash, created_at
@@ -2505,7 +2520,7 @@ const
   ///   1: text bound as UTF-16 (T-67W7; also marked text_encoding='utf16')
   ///   2: TruncateAtImplementation counts conditionals per directive (T-5AF2)
   ///   3: full implementation AST and current DelphiAST grammar
-  INDEX_FORMAT = 3;
+  INDEX_FORMAT = 4;
 
 class procedure TDatabaseBuilder.MigrateIndexFormat(AConnection: TFDConnection);
 var
@@ -2536,6 +2551,17 @@ begin
 
     if not Exists('SELECT 1 FROM sqlite_master WHERE type=''table'' AND name=''metadata''') then
       Exit; // No metadata yet: CreateTables runs first and the next call marks it
+
+    if Exists('SELECT 1 FROM sqlite_master WHERE type=''table'' AND name=''symbols''') then
+      for var ColumnName in ['source_spans','selection_span'] do
+        if not Exists('SELECT 1 FROM pragma_table_info(''symbols'') WHERE name='''+ColumnName+'''') then
+          Exec('ALTER TABLE symbols ADD COLUMN '+ColumnName+' TEXT');
+    if Exists('SELECT 1 FROM sqlite_master WHERE type=''table'' AND name=''symbols''') and
+       not Exists('SELECT 1 FROM pragma_table_info(''symbols'') WHERE name=''owner_file_path''') then
+    begin
+      Exec('ALTER TABLE symbols ADD COLUMN owner_file_path TEXT NOT NULL DEFAULT ''''');
+      Exec('UPDATE symbols SET owner_file_path=file_path');
+    end;
 
     Query.Open('SELECT value FROM metadata WHERE key=''index_format''');
     try
@@ -2860,12 +2886,12 @@ begin
         INSERT OR REPLACE INTO symbols (
           name, full_name, type, file_path, content, enriched_text,
           comments, parent_class, implemented_interfaces, visibility,
-          start_line, end_line, content_type, source_category, framework,
+          start_line, end_line, source_spans, selection_span, owner_file_path, content_type, source_category, framework,
           is_declaration, content_hash
         ) VALUES (
           :name, :full_name, :type, :file_path, :content, :enriched_text,
           :comments, :parent_class, :implemented_interfaces, :visibility,
-          :start_line, :end_line, :content_type, :source_category, :framework,
+          :start_line, :end_line, :source_spans, :selection_span, :owner_file_path, :content_type, :source_category, :framework,
           :is_declaration, :content_hash
         )
       ''';
@@ -2882,6 +2908,10 @@ begin
       FQuery.ParamByName('visibility').AsWideString := Symbol.Visibility;
       FQuery.ParamByName('start_line').AsInteger := Symbol.StartLine;
       FQuery.ParamByName('end_line').AsInteger := Symbol.EndLine;
+      FQuery.ParamByName('source_spans').AsWideString := Symbol.SourceSpansJSON;
+      FQuery.ParamByName('selection_span').AsWideString := Symbol.SelectionSpanJSON;
+      if Symbol.OwnerFileName<>'' then FQuery.ParamByName('owner_file_path').AsWideString:=Symbol.OwnerFileName
+      else FQuery.ParamByName('owner_file_path').AsWideString:=Symbol.FilePath;
       FQuery.ParamByName('content_type').AsWideString := Symbol.ContentType;
       FQuery.ParamByName('source_category').AsWideString := Symbol.SourceCategory;
 

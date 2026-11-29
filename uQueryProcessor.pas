@@ -309,6 +309,10 @@ begin
 
   // Read optional fields if they exist
   try
+    if FQuery.FindField('source_spans') <> nil then
+      Result.SourceSpansJSON := FQuery.FieldByName('source_spans').AsString;
+    if FQuery.FindField('selection_span') <> nil then
+      Result.SelectionSpanJSON := FQuery.FieldByName('selection_span').AsString;
     if FQuery.FindField('framework') <> nil then
       Result.Framework := FQuery.FieldByName('framework').AsString;
     if FQuery.FindField('start_line') <> nil then

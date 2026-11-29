@@ -10,7 +10,7 @@ import re
 from pathlib import Path
 import sys
 
-from indexed import Indexes, identifier, occurrences, path_from_uri, source_text, span, symbol
+from indexed import Indexes, identifier, occurrences, path_from_uri, source_text, span, symbol, document_symbol
 from project_index import ProjectIndex
 from index_context import IndexContext
 from toolchain import child_environment, native_configuration
@@ -42,6 +42,7 @@ class Server:
         self.documents = {}
         self.folders = []
         self.initialized = False
+        self.hierarchical_symbols = False
         self.shutdown = False
         self.pending = {}
         self.write_lock = asyncio.Lock()
@@ -63,6 +64,8 @@ class Server:
     async def initialize(self, params):
         if self.initialized:
             raise RpcError(-32600, 'Already initialized')
+        self.hierarchical_symbols = bool(params.get('capabilities', {}).get('textDocument', {}).get(
+            'documentSymbol', {}).get('hierarchicalDocumentSymbolSupport'))
         self.folders = params.get('workspaceFolders') or []
         if not self.folders and params.get('rootUri'):
             self.folders = [{'uri': params['rootUri'], 'name': 'project'}]
@@ -367,7 +370,7 @@ class Server:
         if method == 'textDocument/documentSymbol':
             path = path_from_uri(params['textDocument']['uri'])
             rows = await asyncio.to_thread(self.indexes.search, '', 'all', 1000, False, path)
-            return [symbol(row) for row in rows]
+            return [document_symbol(row) if self.hierarchical_symbols else symbol(row) for row in rows]
         if method in ('textDocument/definition', 'textDocument/declaration', 'textDocument/hover', 'textDocument/references'):
             path = path_from_uri(params['textDocument']['uri'])
             text = self.text(path)

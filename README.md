@@ -27,6 +27,10 @@ Includes a **hybrid LSP server** for Delphi code navigation and identifier searc
 
 #### Added
 
+- Physical AST source spans and name selections, including ordered include-file
+  segments and UTF-16 positions. Index and LSP results retain exact ranges and
+  the source owner of declarations produced by includes. See
+  [source-range metadata](docs/SOURCE-RANGES.md) for storage and navigation behavior.
 - Hybrid LSP navigation combining project and shared-library index candidates
   with the selected IDE's native DelphiLSP. Compiler navigation runs at the
   original use site, and results identify their backend and approximation status.
@@ -68,6 +72,9 @@ Includes a **hybrid LSP server** for Delphi code navigation and identifier searc
 
 #### Fixed
 
+- Include-derived records are refreshed by their owning source module. Shared
+  includes retain separate owners, and cross-file declarations retain physical
+  segments instead of combining coordinates from different files.
 - Rapid source edits are detected using subsecond timestamps and file sizes
   before incremental content checks. Context-bound databases reject unbound
   writers and invalidate derived data after target, define, path or include changes.

@@ -1,6 +1,7 @@
 """Bounded, read-only symbol queries; each query sees the latest published DB."""
 from contextlib import closing
 from pathlib import Path
+import json
 import re
 import sqlite3
 from urllib.parse import unquote, urlsplit
@@ -62,12 +63,59 @@ def identifier(text, position):
     return ''
 
 
+def source_metadata(row):
+    """Read optional UTF-16 physical spans; old databases keep line-only fallback."""
+    try:
+        full = json.loads(row.get('source_spans') or '{}')
+        selection = json.loads(row.get('selection_span') or 'null')
+        segments = full.get('segments', [])
+        if full.get('kind', 'unknown') not in ('unknown', 'token', 'exact', 'derived', 'partial'):
+            return [], None, 'unknown'
+        def valid(item):
+            return (isinstance(item, dict) and isinstance(item.get('fileName'), str) and
+                    all(type(item.get(side, {}).get(key)) is int and item[side][key] >= 0
+                        for side in ('start', 'end') for key in ('line', 'character')) and
+                    (item['start']['line'], item['start']['character']) <=
+                    (item['end']['line'], item['end']['character']))
+        if not isinstance(segments, list) or any(not valid(item) for item in segments):
+            return [], None, 'unknown'
+        if selection is not None and not valid(selection):
+            selection = None
+        return segments, selection, full.get('kind', 'unknown')
+    except (ValueError, TypeError, AttributeError):
+        return [], None, 'unknown'
+
+
 def symbol(row):
-    return {'name': row['full_name'] or row['name'],
+    segments, selection, kind = source_metadata(row)
+    location = span(row['start_line'] - 1)
+    if selection and selection['fileName'].casefold() == row['file_path'].casefold():
+        location = {side: selection[side] for side in ('start', 'end')}
+    elif len(segments) == 1 and segments[0]['fileName'].casefold() == row['file_path'].casefold():
+        location = {side: segments[0][side] for side in ('start', 'end')}
+    result = {'name': row['full_name'] or row['name'],
             'kind': KINDS.get(row['type'], 13),
             'location': {'uri': Path(row['file_path']).as_uri(),
-                         'range': span(row['start_line'] - 1)},
+                         'range': location},
             'containerName': row.get('parent_class') or ''}
+    if segments:
+        result['sourceSpans'] = segments
+        result['sourceRangeKind'] = kind
+        result['sourceOwner'] = row.get('owner_file_path') or row['file_path']
+    return result
+
+
+def document_symbol(row):
+    result = symbol(row)
+    segments, selection, _ = source_metadata(row)
+    selection_range = result['location']['range']
+    full_range = selection_range
+    if len(segments) == 1 and segments[0]['fileName'].casefold() == row['file_path'].casefold():
+        candidate = {side: segments[0][side] for side in ('start', 'end')}
+        if (candidate['start']['line'], candidate['start']['character']) <= (selection_range['start']['line'], selection_range['start']['character']) and (selection_range['end']['line'], selection_range['end']['character']) <= (candidate['end']['line'], candidate['end']['character']):
+            full_range = candidate
+    return dict(name=result['name'], kind=result['kind'], range=full_range,
+                selectionRange=selection_range, **{key: result[key] for key in ('sourceSpans', 'sourceRangeKind', 'sourceOwner') if key in result})
 
 
 class Indexes:
@@ -111,7 +159,8 @@ class Indexes:
                 self.errors[str(database)] = str(error)
                 continue
             for row in rows:
-                key = (row['file_path'].casefold(), row['name'].casefold(), row['type'], row['start_line'])
+                key = (row['file_path'].casefold(), row['name'].casefold(), row['type'], row['start_line'],
+                       (row.get('owner_file_path') or '').casefold())
                 if key not in seen:
                     seen.add(key)
                     output.append(row)
