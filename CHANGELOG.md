@@ -73,6 +73,9 @@ All notable changes to delphi-lookup will be documented in this file.
 - Standalone routine snippets retain implementation records and original lines.
 - Reused AST batch processors retain their owned state until destruction and
   clear declaration references between parse attempts.
+- Full hybrid indexing enumerates paths and streams source reads, releasing
+  each parsed input after its chunks are buffered. Failed selected-source reads
+  abort the update instead of silently indexing an incomplete scan.
 - Reused parser instances clear comments before processing the next source.
 - Released parser range/marker scratch storage after completion or failure,
   streamed ordered source segments, removed Delphi UTF-16 identity offset maps

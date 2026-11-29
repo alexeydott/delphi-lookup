@@ -75,6 +75,23 @@ class UpdateTest(unittest.TestCase):
         with closing(sqlite3.connect(self.db)) as conn:
             self.assertEqual(conn.execute("SELECT COUNT(*) FROM symbols WHERE name='TIgnored'").fetchone()[0], 0)
 
+    def test_streamed_files_keep_independent_unicode_snapshots_at_checkpoints(self):
+        expected = {}
+        for number, name in enumerate(('First', 'Second', 'Third')):
+            path = self.root / f'{name}.pas'
+            value = f'Value {number} τ 😀'
+            path.write_text(f"unit {name}; interface const {name}Text = '{value}'; implementation end.", encoding='utf-8-sig')
+            expected[name] = (path, value)
+        self.run_index(None, '--force', '--buffer-size', '1')
+        with closing(sqlite3.connect(self.db)) as conn:
+            for name, (path, value) in expected.items():
+                content, owner = conn.execute('SELECT content,owner_file_path FROM symbols WHERE name=?', [name+'Text']).fetchone()
+                self.assertIn(value, content)
+                self.assertEqual(owner, str(path))
+                graph = json.loads(conn.execute("SELECT scope_graph FROM symbols WHERE type='unit' AND name=?", [name]).fetchone()[0])
+                self.assertEqual(set(graph['sourceHashes']), {str(path)})
+            conn.execute("INSERT INTO symbols_fts(symbols_fts,rank) VALUES ('integrity-check',1)")
+
     def test_forced_refresh_of_pas_include_preserves_other_owners(self):
         owner = self.root / 'Owner.pas'; part = self.root / 'Part.pas'
         part.write_text('type\n TIncluded = class\n end;')

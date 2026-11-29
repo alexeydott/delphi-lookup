@@ -29,6 +29,8 @@ type
   public
     constructor Create(AIncludeImplementation: Boolean = False);
     function ScanFolder(const AFolderPath: string): TStringList;
+    /// <summary>Caller-owned paths only; does not preload source text.</summary>
+    function ScanFileNames(const AFolderPath: string): TStringList;
     /// <summary>If True, returns full file content including implementation section.
     /// If False (default), truncates at 'implementation' keyword for FTS-only indexing.</summary>
     property IncludeImplementation: Boolean read FIncludeImplementation write FIncludeImplementation;
@@ -157,7 +159,24 @@ begin
 
   except
     on E: Exception do
+    begin
       WriteLn(Format('[ERROR] Scanning folder %s: %s', [AFolderPath, E.Message]));
+      raise;
+    end;
+  end;
+end;
+
+function TFolderScanner.ScanFileNames(const AFolderPath: string): TStringList;
+begin
+  Result := TStringList.Create;
+  try
+    if not TDirectory.Exists(AFolderPath) then
+      raise EDirectoryNotFoundException.CreateFmt('Source folder not found: %s', [AFolderPath]);
+    ScanFolderRecursive(AFolderPath, Result);
+    WriteLn(Format('[INFO] Found %d Pascal files (after exclusions)', [Result.Count]));
+  except
+    Result.Free;
+    raise;
   end;
 end;
 

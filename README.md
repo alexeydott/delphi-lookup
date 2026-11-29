@@ -90,6 +90,8 @@ released range-tracking scratch data and independent AST/clone lifetimes.
   Include records owned by other sources survive a physical-file refresh.
 - Reused AST batch processors clear attempt-local references without freeing
   their state before the processor is destroyed.
+- Full hybrid indexing reads and releases one source file at a time, avoiding
+  workspace-wide decoded-text retention and repeated path-to-object searches.
 - Manifest-backed scans prune unselected directories and skip directory links.
   Source roots are loaded from private configuration instead of bundled paths.
 - Conditional `SizeOf` expressions use built-in type sizes for the selected

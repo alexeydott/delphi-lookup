@@ -18,8 +18,19 @@ symbols, contexts, manifests, progress and results outside published documentati
 and commits. The default report directory is outside the checkout. Retaining zero
 trees per worker measures streaming disposal; larger values measure surviving ASTs.
 
-Public regressions use synthetic sources. Storage changes preserve index format
-5 and MCP API 2.x; existing indexed source data does not need rebuilding solely
-for the memory optimizations. Rebuild/install the utilities to use the updated
-parser. Native DelphiLSP remains a separate process whose compiler-model memory
-must be measured independently.
+Public regressions use synthetic sources. Memory-only changes preserve the
+stored columns and MCP API 2.x. Current content format 6 invalidates older hashes
+for parser and ownership corrections; memory optimizations alone do not require
+another content rebuild. Rebuild/install the utilities to use the updated parser.
+Native DelphiLSP remains a separate process whose compiler-model memory must be
+measured independently.
+
+The full hybrid CLI path (`--force`, including the default installed updater)
+enumerates paths without preloading their text, then reads and releases one
+source input at a time. Parser snapshots, includes, the current AST/chunk buffer
+and SQLite caches still contribute to the peak; one large unit can exceed the
+configured checkpoint size. Source reads that fail abort the run explicitly.
+
+Legacy indexing retains all source inputs. Incremental parallel parsing retains
+the changed input set and worker trees; use the streaming full path for bulk
+refreshes when input retention is the limiting factor.

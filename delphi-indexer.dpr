@@ -1406,7 +1406,7 @@ begin
 
   FolderScanner := TFolderScanner.Create(True);
   try
-    ParsedFiles := FolderScanner.ScanFolder(FolderPath);
+    ParsedFiles := FolderScanner.ScanFileNames(FolderPath);
     WriteLn(Format('  Scanned %d files in %d ms', [ParsedFiles.Count, Stopwatch.ElapsedMilliseconds]));
   finally
     FolderScanner.Free;
@@ -1483,19 +1483,10 @@ begin
 
     for I := 0 to TotalFiles - 1 do
     begin
-      // Get parsed file
-      ParsedFile := nil;
-      for var J := 0 to ParsedFiles.Count - 1 do
-      begin
-        if ParsedFiles[J] = FilesToProcess[I] then
-        begin
-          ParsedFile := TParsedFile(ParsedFiles.Objects[J]);
-          Break;
-        end;
-      end;
-
-      if not Assigned(ParsedFile) then
-        Continue;
+      // Keep source text alive only for the current file. Scanning and
+      // pre-filtering need paths, not every decoded source in the workspace.
+      ParsedFile := TParsedFile.Create(FilesToProcess[I], ReadSourceFile(FilesToProcess[I]));
+      try
 
       // Show progress with ETA
       if (I > 0) and (TotalFiles > 5) then
@@ -1598,6 +1589,9 @@ begin
         // Show continuation message (progress will update in place after this)
         Write('  Continuing...');
         Flush(Output);
+      end;
+      finally
+        ParsedFile.Free;
       end;
     end;
 
