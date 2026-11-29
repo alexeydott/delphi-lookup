@@ -187,3 +187,13 @@ these remain approximate index results. Graph rules require matching saved/unsav
 source snapshots and context. Reindex saved changes to refresh the graph.
 Unsupported or unavailable graph dependencies use the existing flat fallback;
 native DelphiLSP remains the semantic authority. See docs/SCOPE-GRAPH.md.
+
+### Parser memory profiling
+
+Use a separate builder per concurrent job. Short strings are reused in a bounded
+pool for one `Run`; `Builder.Lexer.StringPoolBudget := 0` disables reuse.
+Returned ASTs/clones retain managed ownership after parser/pool destruction.
+The profiler separates retained AST heap, builder state and sampled parse peaks.
+Use explicit source manifests with the selected IDE/project context for local
+workloads. Keep source paths, symbols, manifests, contexts and profiling results
+in private ignored artifacts or outside Git. See docs/MEMORY.md.

@@ -13,6 +13,9 @@ Optional [AST scope/import graphs](docs/SCOPE-GRAPH.md) preserve declaration ide
 sections, visibility and available type/ancestor edges. The hybrid LSP/MCP engine
 uses fresh graph snapshots to narrow and explain indexed candidates at the use site.
 
+[Parser memory ownership and profiling](docs/MEMORY.md) cover bounded per-run string reuse,
+released range-tracking scratch data and independent AST/clone lifetimes.
+
 ## Features
 
 - **Hybrid LSP + MCP** - Native DelphiLSP navigation, background project indexing, shared-library lookup, unsaved document synchronization, and explicit result provenance
@@ -32,6 +35,8 @@ uses fresh graph snapshots to narrow and explain indexed candidates at the use s
 
 #### Added
 
+- Bounded per-run parser string reuse and local memory profiling, with independent
+  AST/clone ownership and released range-tracking scratch allocations.
 - Optional portable AST scope/import graphs and scope-aware hybrid LSP/MCP
   candidate selection, with explicit ambiguity, configuration and source provenance.
 - Physical AST source spans and name selections, including ordered include-file

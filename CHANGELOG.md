@@ -6,6 +6,10 @@ All notable changes to delphi-lookup will be documented in this file.
 
 ### Added
 
+- Bounded exact token/name string reuse per parsing run, with opt-out and admission
+  statistics. Managed AST strings remain valid independently of the pool.
+- A Windows profiling command for retained AST heap, concurrent parsing peaks,
+  clone cost and string payloads, using anonymous or explicitly configured local inputs.
 - Optional portable AST scope/import snapshots with declaration identity, lexical
   nesting, visibility, ordered imports and available type/ancestor edges.
 - Scope-aware hybrid LSP/MCP candidates with shadowing, import/member filtering,
@@ -54,6 +58,12 @@ All notable changes to delphi-lookup will be documented in this file.
 
 ### Fixed
 
+- Reused parser instances clear comments before processing the next source.
+- Released parser range/marker scratch storage after completion or failure,
+  streamed ordered source segments, removed Delphi UTF-16 identity offset maps
+  and shared private immutable source spans when cloning or assigning positions.
+- Repeated include basenames in different directories no longer collide with
+  cached unit paths during project dependency discovery.
 - Include-derived records are refreshed by their owning source module. Shared
   includes retain separate owners, and cross-file declarations retain physical
   segments instead of combining coordinates from different files.
