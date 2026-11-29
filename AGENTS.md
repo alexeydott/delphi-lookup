@@ -209,7 +209,7 @@ source snapshots and context. Reindex saved changes to refresh the graph.
 Unsupported or unavailable graph dependencies use the existing flat fallback;
 native DelphiLSP remains the semantic authority. See docs/SCOPE-GRAPH.md.
 
-Index content format 9 invalidates older hashes for target-size conditionals,
+Index content format 10 invalidates older hashes for target-size conditionals,
 bounded recovery, complete owner replacement, distinct same-line declarations,
 owner-tracked full-text fallback files and strict native fragment recovery.
 Names and line numbers are not declaration identities. Refresh existing databases

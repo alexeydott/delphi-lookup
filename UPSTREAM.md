@@ -21,6 +21,8 @@ delphi-lookup.
   and keep speculative lookahead moving on mismatches.
 - Preserve writable string-type casts, namespace-qualified types and empty
   immediate anonymous-method calls while rejecting malformed operands.
+- Treat `sealed` contextually and retain empty typed record initializer nodes,
+  preserving full implementation coverage without relaxing expression operands.
 - Parse compiler-supported `export` directives on class methods without losing
   declaration or implementation extraction.
 - Parse old-style object constants, nested types and class members, retaining method/property
@@ -31,7 +33,7 @@ delphi-lookup.
 - Traverse scope graphs and symbol extraction iteratively, preserving lexical
   order and context without recursive stack exhaustion on long expressions.
 
-Index content format 9 invalidates older cached hashes for these content changes.
+Index content format 10 invalidates older cached hashes for these content changes.
 Native DelphiLSP remains responsible for compiler semantics; the index provides
 approximate navigation candidates and does not imply compatibility with every
 Pascal dialect.

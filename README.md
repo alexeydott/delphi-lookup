@@ -38,6 +38,9 @@ Strict checks also preserve writable string-type casts, namespace-qualified
 types and empty immediate anonymous-method calls.
 Old-style `object` types retain nested constants/types, class members and distinct
 method/property nodes, including declaration names and physical ranges for indexed navigation.
+Contextual `sealed` identifiers retain implementation coverage. Empty typed record
+initializers have distinct AST nodes; empty grouped expressions remain invalid.
+The compiler remains responsible for declared-type compatibility.
 
 Type declarations support aliases that shadow predefined string names, including routine-local declarations.
 
@@ -73,7 +76,7 @@ Implemented parser integrations and their provenance are listed in [UPSTREAM.md]
   chains, preserving lexical order and include provenance.
 - Reject absent module headers before building fragment trees; release completed
   source markers and transfer typed constant subtrees without temporary deep copies.
-- Refresh older index hashes through content format 9. See [coverage diagnostics](docs/AST-COVERAGE.md).
+- Refresh older index hashes through content format 10. See [coverage diagnostics](docs/AST-COVERAGE.md).
 
 #### Performance and validation scale (anonymized)
 
@@ -88,7 +91,7 @@ Implemented parser integrations and their provenance are listed in [UPSTREAM.md]
   stack/assertion diagnostics. This mixed corpus includes unsupported dialects,
   context-dependent fragments and invalid fixtures; see [coverage interpretation](docs/AST-COVERAGE.md).
   Inputs yielding indexable AST declarations/references increased from **55,065
-  to 56,324** on the same selected corpus. This measures extraction coverage,
+  to 56,325** on the same selected corpus. This measures extraction coverage,
   including recovered interfaces/fragments, rather than complete compiler parsing.
 - An independent anonymous **100,000-element typed-constant** example reduced
   parser/extraction peak working set from approximately **135 MB to 89 MB (34%)**

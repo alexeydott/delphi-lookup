@@ -36,6 +36,10 @@ best effort. Inspect range kinds and available selections; legacy synthetic
 wrappers can have unknown physical ranges. A declaration match does not establish
 compiler semantics or overload resolution.
 
+Typed empty record initializers retain `ntRecordConstant` nodes. They do not
+relax empty grouped/untyped expression checks; verifying whether the declared
+type permits that initializer requires compiler semantics.
+
 ## Classifying missing symbols
 
 Separate declaration/statement fragments, member/expression/table fragments that

@@ -2569,7 +2569,8 @@ const
   ///   7: distinct same-line declarations, overloads and local scopes
   ///   8: native full-text file fallback with owner/hash lifecycle
   ///   9: strict native fragments and identifier/expression validation
-  INDEX_FORMAT = 9;
+  ///  10: contextual identifiers and empty typed record initializer recovery
+  INDEX_FORMAT = 10;
 
 class procedure TDatabaseBuilder.MigrateIndexFormat(AConnection: TFDConnection);
 var

@@ -4,11 +4,13 @@ All notable changes to delphi-lookup will be documented in this file.
 
 ## 2026-11-29 — Fork updates
 
+- Preserve full implementation coverage for contextual `sealed` names and typed
+  empty record initializers without accepting empty untyped/grouped expressions.
 - Index old-style object constants, nested types and class members, with distinct method/property
   AST nodes, declaration names and physical ranges for navigation.
 - Expand anonymized validation to 72,304 unique Pascal inputs (approximately
   1.95 GB raw source); retain only aggregate evidence in published documentation.
-- Increase inputs with indexable AST declarations/references from 55,065 to 56,324
+- Increase inputs with indexable AST declarations/references from 55,065 to 56,325
   on the selected mixed corpus, preserving explicit diagnostics/full-text fallback
   for symbol-free fragments, unsupported syntax and missing context.
 - Reduce parser/extraction memory in a separate anonymous 100,000-element typed
@@ -29,7 +31,7 @@ All notable changes to delphi-lookup will be documented in this file.
 - Preserve native statement-fragment assignment references and physical UTF-16
   name selections without treating them as declarations or using synthetic ranges.
 - Reject invalid identifiers and missing expression operands with syntax diagnostics
-  instead of internal AST stack errors. Content format 9 refreshes older hashes.
+  instead of internal AST stack errors. Content format 10 refreshes older hashes.
 - Diagnose malformed character-code prefixes, empty grouped expressions and
   invalid expression arity; release rejected temporary expression clones.
 - Add compact per-file AST diagnostics and explicit context probes to the local

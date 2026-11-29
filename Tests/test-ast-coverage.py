@@ -52,6 +52,12 @@ class ASTCoverageTest(unittest.TestCase):
             'StringCasts.pas': 'unit StringCasts; interface procedure Apply(var Value); '
                 'implementation procedure Apply(var Value); begin AnsiString(Value):=\'x\'; '
                 'System.AnsiString(Value):=\'y\'; end; end.',
+            'ContextualSealed.pas': 'unit ContextualSealed; interface '
+                'type TExample=record Sealed:Boolean; end; TClosed=class sealed end; '
+                'procedure Apply; implementation procedure Apply; '
+                'var Value:TExample; Sealed:Integer; begin Value.Sealed:=True; Sealed:=1; end; end.',
+            'EmptyRecord.pas': 'unit EmptyRecord; interface type TEmpty=record end; '
+                'const Value:TEmpty=(); implementation end.',
             'FMX.Prepared.pas': "unit FMX.Prepared; interface const PreparedWide = 'τ 😀'; implementation end.",
         }
         for name, text in sources.items():
@@ -206,8 +212,14 @@ class ASTCoverageTest(unittest.TestCase):
         self.assertIn('InvalidCharString', row['full_original_error'])
         self.assertNotIn('Assertion', row['full_original_error'])
 
+    def test_empty_typed_record_initializer_is_preserved(self):
+        row = self.rows['EmptyRecord.pas']
+        self.assertEqual(row['full_mode'], 'full')
+        self.assertEqual(set(self.symbols('EmptyRecord.pas')), {'EmptyRecord', 'TEmpty', 'Value'})
+        self.assertTrue(self.symbols('EmptyRecord.pas')['Value']['selectionSpan'])
+
     def test_object_members_and_writable_casts_retain_implementation(self):
-        for filename in ('ObjectMembers.pas', 'StringCasts.pas'):
+        for filename in ('ObjectMembers.pas', 'StringCasts.pas', 'ContextualSealed.pas'):
             self.assertEqual(self.rows[filename]['full_mode'], 'full')
             methods = [s for s in self.rows[filename]['full_symbols']
                        if s['name'].split('.')[-1] == 'Apply']
