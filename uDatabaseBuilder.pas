@@ -205,8 +205,7 @@ type
     /// <summary>Migrate indexed_folders schema for Merkle-tree support (REQ-002)</summary>
     procedure MigrateToFolderHierarchySchema;
 
-    /// <summary>Rebuild symbols table with UNIQUE(name,file_path,type,start_line)
-    /// so overloaded symbols at different lines no longer overwrite each other.</summary>
+    /// <summary>Remove legacy name/line uniqueness while preserving stored row IDs.</summary>
     procedure MigrateUniqueConstraintForOverloads;
 
     /// <summary>When metadata.index_format is older than INDEX_FORMAT (see its
@@ -584,14 +583,7 @@ begin
         is_inherited INTEGER DEFAULT 0,
         inherited_from TEXT,
         content_hash TEXT,
-        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-
-        -- start_line is part of the UNIQUE key so overloaded functions/methods
-        -- at different lines in the same file each get their own row. Without
-        -- start_line, all overloads sharing (name, file_path, type) would
-        -- collapse to a single row under INSERT OR REPLACE — TableMax.Query.pas
-        -- had 4 CrearQuery overloads at lines 150-153 but only one row.
-        UNIQUE(name, file_path, type, start_line, owner_file_path)
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
       )
     ''';
     FQuery.ExecSQL;
@@ -742,7 +734,10 @@ begin
     WriteLn('Creating database indexes...');
     
     // Primary search indexes (COLLATE NOCASE for case-insensitive Pascal identifiers)
-    // Note: exact BINARY lookups (name = :q) use sqlite_autoindex_symbols_1 from UNIQUE constraint
+    // Names and line numbers do not identify declarations: multiple overloads,
+    // scopes and name selections may share one line. IDs identify stored rows.
+    FQuery.SQL.Text := 'CREATE INDEX IF NOT EXISTS idx_symbols_name ON symbols(name)';
+    FQuery.ExecSQL;
     FQuery.SQL.Text := 'CREATE INDEX IF NOT EXISTS idx_symbols_name_nocase ON symbols(name COLLATE NOCASE)';
     FQuery.ExecSQL;
 
@@ -1273,7 +1268,7 @@ begin
 
     // Insert symbol with documentation fields
     FQuery.SQL.Text := '''
-      INSERT OR REPLACE INTO symbols (
+      INSERT INTO symbols (
         name, full_name, type, file_path, content, comments,
         parent_class, content_type, source_category,
         framework, platforms, delphi_version,
@@ -1442,7 +1437,7 @@ begin
 
     // Insert symbol
     FQuery.SQL.Text := '''
-      INSERT OR REPLACE INTO symbols (
+      INSERT INTO symbols (
         name, full_name, type, file_path, content, enriched_text,
         spanish_terms, domain_tags, comments,
         parent_class, implemented_interfaces, visibility,
@@ -2178,8 +2173,8 @@ begin
   // REQ-002: Migrate indexed_folders for Merkle-tree hierarchical change detection
   MigrateToFolderHierarchySchema;
 
-  // Migrate UNIQUE(name,file_path,type) → UNIQUE(name,file_path,type,start_line)
-  // so overloaded symbols at different lines coexist instead of overwriting each other.
+  // Remove legacy name/line uniqueness so source declarations coexist even
+  // when overloads, implementations or local scopes share a physical line.
   MigrateIndexFormat(FConnection); // add source metadata before preserving it in a table rebuild
   MigrateUniqueConstraintForOverloads;
 
@@ -2390,10 +2385,9 @@ var
   StartTime: TDateTime;
   RowCount: Integer;
 begin
-  // SQLite cannot ALTER an existing UNIQUE constraint, so this migration rebuilds
-  // the symbols table. The signature we detect for the old constraint is the
-  // literal "UNIQUE(name, file_path, type)" without start_line. New databases
-  // created via CreateTables already include start_line and skip this branch.
+  // Name/line constraints collapse distinct declarations on the same line.
+  // Refreshes replace the complete owner snapshot; row IDs, scopes and source
+  // selections preserve individual declarations without this lossy constraint.
 
   FQuery.SQL.Text := 'SELECT sql FROM sqlite_master WHERE type=''table'' AND name=''symbols''';
   FQuery.Open;
@@ -2405,33 +2399,31 @@ begin
     FQuery.Close;
   end;
 
-  if Pos('UNIQUE(name, file_path, type, start_line, owner_file_path)', CurrentSchema) > 0 then
+  if Pos('UNIQUE', UpperCase(CurrentSchema)) = 0 then
   begin
-    WriteLn('symbols UNIQUE constraint already includes start_line — skipping overload migration');
+    WriteLn('symbols rows already preserve distinct source declarations');
     Exit;
   end;
 
   if (Pos('UNIQUE(name, file_path, type)', CurrentSchema) = 0) and
-     (Pos('UNIQUE(name, file_path, type, start_line)', CurrentSchema) = 0) then
+     (Pos('UNIQUE(name, file_path, type, start_line)', CurrentSchema) = 0) and
+     (Pos('UNIQUE(name, file_path, type, start_line, owner_file_path)', CurrentSchema) = 0) then
   begin
-    // Unknown schema variant — abort to avoid data loss
-    WriteLn('Warning: symbols table has an unexpected UNIQUE clause, overload migration skipped.');
-    WriteLn('  Current schema fragment: ' + CurrentSchema);
-    Exit;
+    raise Exception.Create('Unsupported symbols UNIQUE constraint; source declaration migration aborted');
   end;
 
-  WriteLn('Rebuilding symbols table to allow per-line uniqueness (overload support)...');
+  WriteLn('Rebuilding symbols table to preserve same-line declarations...');
   StartTime := Now;
 
   // Disable foreign keys during the rebuild; FTS5/vec0 are virtual tables and
   // store their own data, but their content='symbols' reference is name-based
-  // and the rowid mapping (symbols.id) is preserved by INSERT SELECT *.
+  // and the rowid mapping (symbols.id) is preserved by named-column copying.
   FQuery.SQL.Text := 'PRAGMA foreign_keys = OFF';
   FQuery.ExecSQL;
 
   FConnection.StartTransaction;
   try
-    // Create the new table with the wider UNIQUE constraint. Keep every other
+    // Create the new table without lossy declaration uniqueness. Keep every other
     // column identical to CreateTables to minimise drift.
     FQuery.SQL.Text := '''
       CREATE TABLE symbols_new (
@@ -2465,17 +2457,13 @@ begin
         is_inherited INTEGER DEFAULT 0,
         inherited_from TEXT,
         content_hash TEXT,
-        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-
-        UNIQUE(name, file_path, type, start_line, owner_file_path)
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
       )
     ''';
     FQuery.ExecSQL;
 
-    // Copy all rows. Each old row has a unique (name, file_path, type) tuple,
-    // so it automatically satisfies the new constraint too (no duplicate keys
-    // can occur). Preserving id keeps vec_embeddings.symbol_id and
-    // query_cache.result_ids references valid.
+    // Preserve every old row, its ID and independent source metadata.
+    // This keeps vec_embeddings.symbol_id and cached result references valid.
     FQuery.SQL.Text := '''
       INSERT INTO symbols_new (
         id, name, full_name, type, file_path, content, enriched_text,
@@ -2519,8 +2507,9 @@ begin
   FQuery.SQL.Text := 'PRAGMA foreign_keys = ON';
   FQuery.ExecSQL;
 
-  // Recreate explicit indexes — DROP TABLE removed them. The UNIQUE constraint
-  // autoindex is recreated automatically by CREATE TABLE above.
+  // Recreate explicit lookup indexes; no declaration is identified by name/line.
+  FQuery.SQL.Text := 'CREATE INDEX IF NOT EXISTS idx_symbols_name ON symbols(name)';
+  FQuery.ExecSQL;
   FQuery.SQL.Text := 'CREATE INDEX IF NOT EXISTS idx_symbols_name_nocase ON symbols(name COLLATE NOCASE)';
   FQuery.ExecSQL;
   FQuery.SQL.Text := 'CREATE INDEX IF NOT EXISTS idx_symbols_type ON symbols(type)';
@@ -2542,10 +2531,9 @@ begin
   FQuery.SQL.Text := 'CREATE INDEX IF NOT EXISTS idx_symbols_id_hash ON symbols(id, content_hash)';
   FQuery.ExecSQL;
 
-  WriteLn(Format('Symbols table rebuilt with new UNIQUE constraint: %d rows preserved (%.1fs).',
+  WriteLn(Format('Symbols table rebuilt without lossy name/line uniqueness: %d rows preserved (%.1fs).',
     [RowCount, (Now - StartTime) * 86400.0]));
-  WriteLn('Re-index affected files with `delphi-indexer.exe <path> --force` to capture overloads');
-  WriteLn('that were previously collapsed (e.g., TableMax.Query.pas''s 4 CrearQuery overloads).');
+  WriteLn('Re-index affected files to recover declarations previously collapsed on one line.');
 end;
 
 const
@@ -2559,7 +2547,8 @@ const
   ///   4: physical source ranges and include owners
   ///   5: optional AST scope/import snapshots
   ///   6: target-size conditionals, bounded recovery and complete owner refresh
-  INDEX_FORMAT = 6;
+  ///   7: distinct same-line declarations, overloads and local scopes
+  INDEX_FORMAT = 7;
 
 class procedure TDatabaseBuilder.MigrateIndexFormat(AConnection: TFDConnection);
 var
@@ -2929,7 +2918,7 @@ begin
 
       // Insert symbol
       FQuery.SQL.Text := '''
-        INSERT OR REPLACE INTO symbols (
+        INSERT INTO symbols (
           name, full_name, type, file_path, content, enriched_text,
           comments, parent_class, implemented_interfaces, visibility,
           start_line, end_line, source_spans, selection_span, owner_file_path, scope_graph, content_type, source_category, framework,

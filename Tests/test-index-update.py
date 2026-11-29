@@ -92,6 +92,35 @@ class UpdateTest(unittest.TestCase):
                 self.assertEqual(set(graph['sourceHashes']), {str(path)})
             conn.execute("INSERT INTO symbols_fts(symbols_fts,rank) VALUES ('integrity-check',1)")
 
+    def test_same_line_overloads_and_locals_keep_distinct_source_locations(self):
+        source = self.root / 'Overloads.pas'
+        source.write_text('unit Overloads; interface '
+            'procedure Work(I: Integer); overload; procedure Work(S: string); overload; '
+            'implementation procedure Work(I: Integer); var Value: Integer; begin Value := I; end; '
+            'procedure Work(S: string); var Value: Integer; begin Value := Length(S); end; end.')
+        # Upgrade a format-6 database, including its owner-aware but lossy key.
+        with closing(sqlite3.connect(self.db)) as conn:
+            schema = conn.execute("SELECT sql FROM sqlite_master WHERE name='symbols'").fetchone()[0]
+            schema = schema.replace('CREATE TABLE symbols', 'CREATE TABLE legacy_symbols', 1)
+            schema = schema.replace('CREATE TABLE "symbols"', 'CREATE TABLE legacy_symbols', 1)
+            schema = schema.rstrip().removesuffix(')') + ', UNIQUE(name, file_path, type, start_line, owner_file_path))'
+            conn.execute(schema)
+            columns = ','.join(row[1] for row in conn.execute('PRAGMA table_info(symbols)'))
+            conn.execute(f'INSERT INTO legacy_symbols ({columns}) SELECT {columns} FROM symbols')
+            conn.execute('DROP TABLE symbols'); conn.execute('ALTER TABLE legacy_symbols RENAME TO symbols')
+            conn.execute("UPDATE metadata SET value='6' WHERE key='index_format'"); conn.commit()
+        self.run_index(None, '--force')
+        with closing(sqlite3.connect(self.db)) as conn:
+            routines = conn.execute("SELECT selection_span,is_declaration FROM symbols WHERE name='Work'").fetchall()
+            self.assertEqual(len(routines), 4)
+            self.assertEqual(sum(row[1] for row in routines), 2)
+            self.assertEqual(len({json.loads(row[0])['startOffset'] for row in routines}), 4)
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM symbols WHERE name='Value'").fetchone()[0], 2)
+            conn.execute("INSERT INTO symbols_fts(symbols_fts,rank) VALUES ('integrity-check',1)")
+            for collation in ('BINARY', 'NOCASE'):
+                plan = conn.execute('EXPLAIN QUERY PLAN SELECT id FROM symbols WHERE name=? COLLATE '+collation, ['Work']).fetchall()
+                self.assertTrue(any('INDEX' in row[3].upper() for row in plan), plan)
+
     def test_forced_refresh_of_pas_include_preserves_other_owners(self):
         owner = self.root / 'Owner.pas'; part = self.root / 'Part.pas'
         part.write_text('type\n TIncluded = class\n end;')

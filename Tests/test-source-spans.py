@@ -134,8 +134,7 @@ class SourceTests(unittest.TestCase):
                        if row[1] not in ('source_spans', 'selection_span', 'owner_file_path')]
             schema = re.sub(r'CREATE TABLE (?:"symbols"|symbols)', 'CREATE TABLE legacy_symbols', schema, count=1)
             schema = re.sub(r'\s*(?:source_spans TEXT|selection_span TEXT|owner_file_path TEXT NOT NULL DEFAULT \'\'),', '', schema)
-            schema = schema.replace('UNIQUE(name, file_path, type, start_line, owner_file_path)',
-                                    'UNIQUE(name, file_path, type, start_line)')
+            schema = re.sub(r'\)\s*$', ', UNIQUE(name, file_path, type, start_line))', schema)
             conn.execute(schema)
             # A legacy index collapses declarations at one physical location.
             names = ','.join(columns)
@@ -161,8 +160,7 @@ class SourceTests(unittest.TestCase):
         with closing(sqlite3.connect(self.db)) as conn:
             schema = conn.execute("SELECT sql FROM sqlite_master WHERE name='symbols'").fetchone()[0]
             schema = re.sub(r'CREATE TABLE (?:"symbols"|symbols)', 'CREATE TABLE legacy_symbols', schema, count=1)
-            schema = schema.replace('UNIQUE(name, file_path, type, start_line, owner_file_path)',
-                                    'UNIQUE(name, file_path, type, start_line)')
+            schema = re.sub(r'\)\s*$', ', UNIQUE(name, file_path, type, start_line))', schema)
             conn.execute(schema)
             columns = ','.join(row[1] for row in conn.execute('PRAGMA table_info(symbols)'))
             conn.execute(f'INSERT OR REPLACE INTO legacy_symbols ({columns}) SELECT {columns} FROM symbols')

@@ -88,6 +88,8 @@ released range-tracking scratch data and independent AST/clone lifetimes.
   by column name, preserving existing rows and IDs.
 - Forced refreshes replace previous file snapshots, removing stale declarations.
   Include records owned by other sources survive a physical-file refresh.
+- Same-line overloads, implementations and local declarations retain separate
+  rows and source selections instead of overwriting each other.
 - Reused AST batch processors clear attempt-local references without freeing
   their state before the processor is destroyed.
 - Full hybrid indexing reads and releases one source file at a time, avoiding

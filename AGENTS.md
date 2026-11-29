@@ -195,8 +195,9 @@ source snapshots and context. Reindex saved changes to refresh the graph.
 Unsupported or unavailable graph dependencies use the existing flat fallback;
 native DelphiLSP remains the semantic authority. See docs/SCOPE-GRAPH.md.
 
-Index content format 6 invalidates older hashes for target-size conditionals,
-bounded recovery and complete owner replacement. Refresh existing databases
+Index content format 7 invalidates older hashes for target-size conditionals,
+bounded recovery, complete owner replacement and distinct same-line declarations.
+Names and line numbers are not declaration identities. Refresh existing databases
 after installing the updated indexer.
 
 ### Parser memory profiling

@@ -175,9 +175,11 @@ CREATE TABLE IF NOT EXISTS symbols (
   visibility TEXT,
   start_line INTEGER,
   end_line INTEGER,
-  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-
-  UNIQUE(name, file_path, type)
+  source_spans TEXT,
+  selection_span TEXT,
+  owner_file_path TEXT NOT NULL DEFAULT '',
+  scope_graph TEXT,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 )
 ```
 
@@ -195,10 +197,14 @@ CREATE TABLE IF NOT EXISTS symbols (
 - `start_line`, `end_line`: Source location
 - `created_at`: Timestamp when symbol was indexed
 
-**UNIQUE Constraint**: `(name, file_path, type)`
-- **Critical for incremental updates**: Prevents duplicates
-- **INSERT OR REPLACE behavior**: Updates existing symbols during reindexing
-- **Example**: `TMyClass` in `C:\Projects\MyLib\Utils\MyUnit.pas` with type `class` can only appear once
+**Row identity (content format 7)**: `id` identifies each stored declaration.
+Names and line numbers are not unique: overloads, implementations and separate
+local scopes can share both. Physical selections and optional scope snapshots
+retain their source identities. Refreshing a file replaces its complete owner
+snapshot before inserting current rows; includes owned by other files survive.
+Binary and case-insensitive name indexes support exact lookups without a lossy
+declaration constraint. Migration preserves existing IDs and invalidates old
+hashes so declarations previously collapsed on one line can be recovered.
 
 **Sample Data**:
 ```
@@ -456,7 +462,7 @@ indexed_folders ←→ symbols (via file_path pattern)
 4. For each Pascal file:
    - Extract code chunks
    - Generate embeddings via Ollama
-   - INSERT symbols (with UNIQUE constraint)
+   - Replace the previous owner snapshot and INSERT distinct symbol rows
    - INSERT vec_embeddings (linked by symbol_id)
 5. Create indexes
 6. Populate FTS table (bulk insert from symbols)
