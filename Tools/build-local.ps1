@@ -35,6 +35,7 @@ try {
         }
         New-Item -ItemType Directory -Force "$InstallDir\Tools" | Out-Null
         Copy-Item "$PSScriptRoot\index-local-sources.py" "$InstallDir\Tools" -Force
+        Copy-Item "$PSScriptRoot\Update-Index.ps1" $InstallDir -Force
         Copy-Item "$PSScriptRoot\write-index-context.py" "$InstallDir\Tools" -Force
         New-Item -ItemType Directory -Force "$InstallDir\LSP" | Out-Null
         Copy-Item "$repo\LSP\*.py" "$InstallDir\LSP" -Force
@@ -45,6 +46,7 @@ try {
         Copy-Item "$repo\docs\SOURCE-RANGES.md" "$InstallDir\docs" -Force
         Copy-Item "$repo\docs\SCOPE-GRAPH.md" "$InstallDir\docs" -Force
         Copy-Item "$repo\docs\MEMORY.md" "$InstallDir\docs" -Force
+        Copy-Item "$repo\docs\INDEX-UPDATE.md" "$InstallDir\docs" -Force
         New-Item -ItemType Directory -Force "$InstallDir\DelphiAST" | Out-Null
         Copy-Item "$repo\DelphiAST\SOURCE-RANGES.md" "$InstallDir\DelphiAST" -Force
         Copy-Item "$repo\DelphiAST\SCOPE-GRAPH.md" "$InstallDir\DelphiAST" -Force

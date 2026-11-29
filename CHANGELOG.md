@@ -6,6 +6,9 @@ All notable changes to delphi-lookup will be documented in this file.
 
 ### Added
 
+- An installed `Update-Index.ps1` entry point with editable private source lists,
+  inventory-only and incremental modes, validated working snapshots and retained
+  database backups.
 - Bounded exact token/name string reuse per parsing run, with opt-out and admission
   statistics. Managed AST strings remain valid independently of the pool.
 - A Windows profiling command for retained AST heap, concurrent parsing peaks,
@@ -58,6 +61,16 @@ All notable changes to delphi-lookup will be documented in this file.
 
 ### Fixed
 
+- Legacy schema migration preserves physical ranges, include owners, scope
+  snapshots and row IDs through explicit column mapping.
+- Conditional `SizeOf` expressions use selected-target built-in type sizes.
+- Include nesting is bounded. Recovery with conditional guards disabled rejects
+  repeated includes instead of multiplying declarations and scope payloads.
+- Nested source roots are collapsed independently of configuration order.
+- Forced refreshes remove previous file snapshots, including renamed or removed
+  symbols, while preserving include records owned by other sources.
+- Manifest scans prune unselected folders and skip directory junctions/links.
+- Standalone routine snippets retain implementation records and original lines.
 - Reused parser instances clear comments before processing the next source.
 - Released parser range/marker scratch storage after completion or failure,
   streamed ordered source segments, removed Delphi UTF-16 identity offset maps

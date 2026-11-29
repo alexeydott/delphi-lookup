@@ -155,6 +155,35 @@ class SourceTests(unittest.TestCase):
             symbols = client.result('workspace/symbol', {'query': 'Answer'})
             self.assertEqual(symbols[0]['location']['range']['start']['character'], 0)
 
+    def test_legacy_unique_migration_preserves_unmodified_source_metadata(self):
+        # Keep these rows outside the refreshed root: a reparse must not hide a
+        # positional INSERT that exchanges ranges, ownership and scope payloads.
+        with closing(sqlite3.connect(self.db)) as conn:
+            schema = conn.execute("SELECT sql FROM sqlite_master WHERE name='symbols'").fetchone()[0]
+            schema = re.sub(r'CREATE TABLE (?:"symbols"|symbols)', 'CREATE TABLE legacy_symbols', schema, count=1)
+            schema = schema.replace('UNIQUE(name, file_path, type, start_line, owner_file_path)',
+                                    'UNIQUE(name, file_path, type, start_line)')
+            conn.execute(schema)
+            columns = ','.join(row[1] for row in conn.execute('PRAGMA table_info(symbols)'))
+            conn.execute(f'INSERT OR REPLACE INTO legacy_symbols ({columns}) SELECT {columns} FROM symbols')
+            conn.execute('DROP TABLE symbols'); conn.execute('ALTER TABLE legacy_symbols RENAME TO symbols')
+            expected = []
+            for number, graph in enumerate((None, '{"schemaVersion":1}')):
+                path = str(self.base / f'Library{number}.pas')
+                values = (f'Library{number}', path, f'{{"range":{number}}}',
+                          f'{{"selection":{number}}}', path, graph)
+                cursor = conn.execute('''INSERT INTO symbols
+                    (name,type,file_path,content,source_spans,selection_span,owner_file_path,scope_graph)
+                    VALUES (?,'unit',?,'unit Library;',?,?,?,?)''', values)
+                expected.append((cursor.lastrowid, *values))
+            conn.execute("UPDATE metadata SET value='3' WHERE key='index_format'"); conn.commit()
+        self.index()
+        with closing(sqlite3.connect(self.db)) as conn:
+            actual = conn.execute('''SELECT id,name,file_path,source_spans,selection_span,
+                owner_file_path,scope_graph FROM symbols WHERE name LIKE 'Library%' ORDER BY id''').fetchall()
+            self.assertEqual(actual, expected)
+            self.assertEqual(conn.execute('PRAGMA quick_check').fetchone()[0], 'ok')
+
 
 if __name__ == '__main__':
     unittest.main()

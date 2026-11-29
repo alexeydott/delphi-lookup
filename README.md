@@ -84,6 +84,15 @@ released range-tracking scratch data and independent AST/clone lifetimes.
 
 #### Fixed
 
+- Legacy database migration maps source ranges, include owners and scope graphs
+  by column name, preserving existing rows and IDs.
+- Forced refreshes replace previous file snapshots, removing stale declarations.
+  Include records owned by other sources survive a physical-file refresh.
+- Manifest-backed scans prune unselected directories and skip directory links.
+  Source roots are loaded from private configuration instead of bundled paths.
+- Conditional `SizeOf` expressions use built-in type sizes for the selected
+  target. Recursive includes are bounded, and recovery without conditionals
+  rejects repeated includes that would multiply guarded declarations.
 - Include-derived records are refreshed by their owning source module. Shared
   includes retain separate owners, and cross-file declarations retain physical
   segments instead of combining coordinates from different files.
@@ -471,6 +480,15 @@ Found 5 result(s) for "CrearQuery":
 Declarations are tagged with `[Decl]`. Use `--full` for verbose output with code snippets.
 
 ## Configuration
+
+### Explicit shared-index refresh
+
+Run `Update-Index.ps1` in the installation directory to rebuild and validate a
+working copy of the database. Publication retains the previous database as a
+backup. Source directories and categories are editable in private
+`local-index/sources.json`; use `-Config` for another list, `-InventoryOnly` to
+inspect selection or `-Incremental` for normal change detection. Installation
+preserves the source list and database. See [index updates](docs/INDEX-UPDATE.md).
 
 delphi-lookup can be configured via JSON file, environment variables, or command-line parameters.
 

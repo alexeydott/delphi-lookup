@@ -108,6 +108,7 @@ PROMPT-*.md
 
 # Temporary folders
 check/
+local-index/
 
 # Orphan/duplicate .res files (underscore variants, test artifacts)
 delphi_indexer.res

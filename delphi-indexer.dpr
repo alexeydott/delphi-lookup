@@ -1527,6 +1527,9 @@ begin
       Flush(Output);
 
       // Parse file (comments are extracted during AST processing)
+      // A full rebuild must replace the owner's complete previous snapshot,
+      // including removed declarations and line numbers that have moved.
+      DatabaseBuilder.RemoveFileData(ParsedFile.FilePath);
       FileChunks := ASTProcessor.ProcessSingleFile(ParsedFile);
       try
         var ChunksFromFile := FileChunks.Count;
@@ -1903,7 +1906,7 @@ begin
             try
               RemoveQuery.SQL.Text :=
                 'DELETE FROM vec_embeddings WHERE symbol_id IN ' +
-                '(SELECT id FROM symbols WHERE (file_path = :file_path OR owner_file_path = :file_path))';
+                '(SELECT id FROM symbols WHERE (owner_file_path = :file_path OR (owner_file_path = '''' AND file_path = :file_path)))';
               RemoveQuery.ParamByName('file_path').AsWideString := ChangedFiles[I];
               RemoveQuery.ExecSQL;
             except
@@ -1914,7 +1917,7 @@ begin
             try
               RemoveQuery.SQL.Text :=
                 'DELETE FROM symbols_fts WHERE rowid IN ' +
-                '(SELECT id FROM symbols WHERE (file_path = :file_path OR owner_file_path = :file_path))';
+                '(SELECT id FROM symbols WHERE (owner_file_path = :file_path OR (owner_file_path = '''' AND file_path = :file_path)))';
               RemoveQuery.ParamByName('file_path').AsWideString := ChangedFiles[I];
               RemoveQuery.ExecSQL;
             except
@@ -1922,7 +1925,7 @@ begin
             end;
 
             // Delete symbols
-            RemoveQuery.SQL.Text := 'DELETE FROM symbols WHERE (file_path = :file_path OR owner_file_path = :file_path)';
+            RemoveQuery.SQL.Text := 'DELETE FROM symbols WHERE (owner_file_path = :file_path OR (owner_file_path = '''' AND file_path = :file_path))';
             RemoveQuery.ParamByName('file_path').AsWideString := ChangedFiles[I];
             RemoveQuery.ExecSQL;
           finally

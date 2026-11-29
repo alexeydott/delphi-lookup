@@ -127,7 +127,6 @@ type
       const AFolderLastIndexed: TDateTime;
       out AStoredHash: string;
       out AStoredChunkCount: Integer): TFileStatus;
-    procedure RemoveFileData(const AFilePath: string);
     procedure StoreFileHash(const AFilePath, AFileHash: string; AChunkCount: Integer);
     function GetFolderLastIndexed(const AFolderPath: string): TDateTime;
     procedure ValidateMetadata(const AOllamaModel: string; AEmbeddingDimensions: Integer);
@@ -141,6 +140,7 @@ type
     procedure RecreateFTS5Table;
 
   public
+    procedure RemoveFileData(const AFilePath: string);
     constructor Create;
     destructor Destroy; override;
 
@@ -976,7 +976,8 @@ var
 begin
   try
     // Get count of symbols to be deleted (for reporting)
-    FQuery.SQL.Text := 'SELECT COUNT(*) as cnt FROM symbols WHERE (file_path = :file_path OR owner_file_path = :file_path)';
+    FQuery.SQL.Text := 'SELECT COUNT(*) as cnt FROM symbols WHERE '+
+      '(owner_file_path = :file_path OR (owner_file_path = '''' AND file_path = :file_path))';
     FQuery.ParamByName('file_path').AsWideString := AFilePath;
     FQuery.Open;
     DeletedSymbols := FQuery.FieldByName('cnt').AsInteger;
@@ -989,21 +990,27 @@ begin
       [DeletedSymbols, ExtractFileName(AFilePath)]));
 
     // Remove vector embeddings first (they reference symbols)
-    FQuery.SQL.Text := '''
-      DELETE FROM vec_embeddings
-      WHERE symbol_id IN (
-        SELECT id FROM symbols WHERE (file_path = :file_path OR owner_file_path = :file_path)
-      )
-    ''';
-    FQuery.ParamByName('file_path').AsWideString := AFilePath;
-    FQuery.ExecSQL;
+    FQuery.Open('SELECT 1 FROM sqlite_master WHERE name=''vec_embeddings''');
+    var HasVectors := not FQuery.Eof;
+    FQuery.Close;
+    if HasVectors then
+    begin
+      FQuery.SQL.Text := '''
+        DELETE FROM vec_embeddings
+        WHERE symbol_id IN (
+          SELECT id FROM symbols WHERE (owner_file_path = :file_path OR (owner_file_path = '' AND file_path = :file_path))
+        )
+      ''';
+      FQuery.ParamByName('file_path').AsWideString := AFilePath;
+      FQuery.ExecSQL;
+    end;
 
     // Remove FTS entries BEFORE symbols (subquery needs symbols table)
     try
       FQuery.SQL.Text := '''
         DELETE FROM symbols_fts
         WHERE rowid IN (
-          SELECT id FROM symbols WHERE (file_path = :file_path OR owner_file_path = :file_path)
+          SELECT id FROM symbols WHERE (owner_file_path = :file_path OR (owner_file_path = '' AND file_path = :file_path))
         )
       ''';
       FQuery.ParamByName('file_path').AsWideString := AFilePath;
@@ -1013,7 +1020,8 @@ begin
     end;
 
     // Remove symbols (after FTS and embeddings are cleaned up)
-    FQuery.SQL.Text := 'DELETE FROM symbols WHERE (file_path = :file_path OR owner_file_path = :file_path)';
+    FQuery.SQL.Text := 'DELETE FROM symbols WHERE '+
+      '(owner_file_path = :file_path OR (owner_file_path = '''' AND file_path = :file_path))';
     FQuery.ParamByName('file_path').AsWideString := AFilePath;
     FQuery.ExecSQL;
 
@@ -1024,8 +1032,8 @@ begin
 
   except
     on E: Exception do
-      WriteLn(Format('Warning: Error removing file data for %s: %s',
-        [ExtractFileName(AFilePath), E.Message]));
+      raise Exception.CreateFmt('Error removing file data for %s: %s',
+        [ExtractFileName(AFilePath), E.Message]);
   end;
 end;
 
@@ -2469,7 +2477,14 @@ begin
     // can occur). Preserving id keeps vec_embeddings.symbol_id and
     // query_cache.result_ids references valid.
     FQuery.SQL.Text := '''
-      INSERT INTO symbols_new
+      INSERT INTO symbols_new (
+        id, name, full_name, type, file_path, content, enriched_text,
+        spanish_terms, domain_tags, comments, parent_class,
+        implemented_interfaces, visibility, start_line, end_line,
+        source_spans, selection_span, owner_file_path, scope_graph,
+        content_type, source_category, framework, platforms,
+        delphi_version, introduced_version, deprecated_version,
+        is_declaration, is_inherited, inherited_from, content_hash, created_at)
       SELECT
         id, name, full_name, type, file_path, content, enriched_text,
         spanish_terms, domain_tags, comments, parent_class,
@@ -2543,7 +2558,8 @@ const
   ///   3: full implementation AST and current DelphiAST grammar
   ///   4: physical source ranges and include owners
   ///   5: optional AST scope/import snapshots
-  INDEX_FORMAT = 5;
+  ///   6: target-size conditionals, bounded recovery and complete owner refresh
+  INDEX_FORMAT = 6;
 
 class procedure TDatabaseBuilder.MigrateIndexFormat(AConnection: TFDConnection);
 var

@@ -62,6 +62,13 @@ built and installed; client configuration is in `claude-code/SETUP.md`.
 
 ### Curated local libraries
 
+For an explicit installed-index refresh, run `<installation>\Update-Index.ps1`.
+Edit the private `<installation>\local-index\sources.json` to change directories
+and categories, or pass `-Config` for another configuration. The default is a full
+reparse; `-Incremental` uses normal change detection and `-InventoryOnly` previews
+selection. The previous database is retained before publication. Installation
+must preserve the private configuration. See docs/INDEX-UPDATE.md.
+
 Global instructions: `C:\Users\atemu\.codex\AGENTS.md`.
 Update selected folders with
 `python D:\tools\delphi-lookup\Tools\index-local-sources.py`.
@@ -187,6 +194,10 @@ these remain approximate index results. Graph rules require matching saved/unsav
 source snapshots and context. Reindex saved changes to refresh the graph.
 Unsupported or unavailable graph dependencies use the existing flat fallback;
 native DelphiLSP remains the semantic authority. See docs/SCOPE-GRAPH.md.
+
+Index content format 6 invalidates older hashes for target-size conditionals,
+bounded recovery and complete owner replacement. Refresh existing databases
+after installing the updated indexer.
 
 ### Parser memory profiling
 

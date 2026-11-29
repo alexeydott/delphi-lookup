@@ -94,9 +94,12 @@ type
     FSources: TObjectDictionary<string, TStringList>;
     FContext: TPasParserContext;
     FSnapshots: TDictionary<string,string>;
+    FRecoveryIncludes: TDictionary<string,Boolean>;
   public
     constructor Create(const ARootFile: string; ASources: TObjectDictionary<string, TStringList>;
-      AContext: TPasParserContext = nil; ASnapshots: TDictionary<string,string> = nil);
+      AContext: TPasParserContext = nil; ASnapshots: TDictionary<string,string> = nil;
+      AUseDefines: Boolean = True);
+    destructor Destroy; override;
     function GetIncludeFileContent(const ParentFileName, IncludeName: string;
       out Content: string; out FileName: string): Boolean;
   end;
@@ -217,13 +220,20 @@ end;
 { TIncludeHandler }
 
 constructor TIncludeHandler.Create(const ARootFile: string; ASources: TObjectDictionary<string, TStringList>;
-  AContext: TPasParserContext; ASnapshots: TDictionary<string,string>);
+  AContext: TPasParserContext; ASnapshots: TDictionary<string,string>; AUseDefines: Boolean);
 begin
   inherited Create;
   FSnapshots := ASnapshots;
   FRootFile := ARootFile;
   FContext := AContext;
   FSources := ASources;
+  if not AUseDefines then FRecoveryIncludes := TDictionary<string,Boolean>.Create;
+end;
+
+destructor TIncludeHandler.Destroy;
+begin
+  FRecoveryIncludes.Free;
+  inherited;
 end;
 
 function TIncludeHandler.GetIncludeFileContent(const ParentFileName, IncludeName: string;
@@ -259,6 +269,16 @@ begin
         else if TFile.Exists(Candidate + '.pas') then Candidate := Candidate + '.pas';
       end;
       if not TFile.Exists(Candidate) then Continue;
+      // Disabling conditionals also disables include guards. Do not turn a
+      // shared include DAG into exponentially duplicated declarations/graphs.
+      // Reject this recovery attempt; normal guarded parsing remains unchanged.
+      if Assigned(FRecoveryIncludes) then
+      begin
+        var IncludeKey := LowerCase(Candidate);
+        if FRecoveryIncludes.ContainsKey(IncludeKey) then
+          raise EIncludeError.Create('Repeated include while conditional guards are disabled');
+        FRecoveryIncludes.Add(IncludeKey, True);
+      end;
       var Lines: TStringList;
       if not Assigned(FSnapshots) or not FSnapshots.TryGetValue(Candidate,Content) then
       begin
@@ -832,7 +852,7 @@ begin
     try
       if AOriginalContent<>'' then FSourceTexts.AddOrSetValue(AFilePath,AOriginalContent)
       else FSourceTexts.AddOrSetValue(AFilePath,AContent);
-      IncludeHandler := TIncludeHandler.Create(AFilePath, FIncludedSources, FContext, FSourceTexts);
+      IncludeHandler := TIncludeHandler.Create(AFilePath, FIncludedSources, FContext, FSourceTexts, AUseDefines);
       Builder.IncludeHandler := IncludeHandler;
       if Assigned(FContext) then FContext.ApplyTo(Builder)
       else Builder.InitDefinesDefinedByCompiler;
@@ -841,10 +861,12 @@ begin
         Builder.RemoveDefine('WIN64');
         Builder.RemoveDefine('CPUX64');
         Builder.RemoveDefine('CPU64');
+        Builder.RemoveDefine('CPU64BITS');
         Builder.AddDefine('WIN32');
         Builder.AddDefine('CPUX86');
         Builder.AddDefine('CPU386');
         Builder.AddDefine('CPU32');
+        Builder.AddDefine('CPU32BITS');
       end;
       Builder.UseDefines := AUseDefines;
       Builder.InterfaceOnly := AInterfaceOnly;
@@ -993,6 +1015,20 @@ begin
   Masked := MaskSourceComments(AContent);
   FFragmentMode := True;
   try
+    // Source snippets may contain complete routine implementations without a
+    // unit header. Keep the first source line unchanged by putting the wrapper
+    // on that same line; fragment metadata is taken from the original text.
+    if TRegEx.IsMatch(Masked, '(?is)^\s*(?:class\s+)?(?:procedure|function|constructor|destructor)\b') then
+    begin
+      Wrapped := 'unit __lookup_fragment; interface implementation ' + Masked + ' end.';
+      if TryParseContent(Wrapped, AFilePath, FragmentChunks, False, True, AContent) then
+      begin
+        AChunks.Free;
+        AChunks := FragmentChunks;
+        FLastParseMode := 'fragment-routines';
+        Exit(AChunks.Count > 0);
+      end;
+    end;
     Matches := TRegEx.Matches(Masked,
       '(?ms)^[ \t]*\w+\s*=\s*class\b.*?^[ \t]*end\s*;');
     for var Match in Matches do

@@ -73,6 +73,7 @@ function TFolderScanner.ShouldExcludeFolder(const AFolderPath: string): Boolean;
 var
   FolderName: string;
 begin
+  if OutsideIndexFolderList(AFolderPath) then Exit(True);
   FolderName := ExtractFileName(ExcludeTrailingPathDelimiter(AFolderPath));
 
   // Check for .noindex file (highest priority)

@@ -1,0 +1,110 @@
+"""Anonymous installed update entry point and manifest traversal checks."""
+from contextlib import closing
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import unittest
+
+REPO = Path(__file__).resolve().parents[1]
+
+
+class UpdateTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix='lookup-update-')
+        self.addCleanup(self.temp.cleanup)
+        self.base = Path(self.temp.name)
+        self.home = self.base / 'installation'; (self.home / 'Tools').mkdir(parents=True)
+        (self.home / 'local-index').mkdir()
+        self.root = self.base / 'source folder'; self.root.mkdir()
+        self.unit = self.root / 'Example.pas'
+        self.unit.write_text('unit Example; interface type TOriginal = class end; implementation end.')
+        for name in ('delphi-indexer.exe', 'sqlite3.dll', 'vec0.dll'):
+            source = REPO / name
+            if not source.exists(): source = REPO / 'bin' / name
+            shutil.copy2(source, self.home / name)
+        shutil.copy2(REPO / 'Tools' / 'Update-Index.ps1', self.home)
+        shutil.copy2(REPO / 'Tools' / 'index-local-sources.py', self.home / 'Tools')
+        self.config = self.home / 'local-index' / 'sources.json'
+        self.config.write_text(json.dumps({'schemaVersion': 1, 'roots': [
+            {'path': str(self.root), 'category': 'user'}]}), encoding='utf-8')
+        self.db = self.home / 'delphi_symbols.db'
+        self.run_index()
+
+    def run_index(self, env=None, *args):
+        result = subprocess.run([str(self.home / 'delphi-indexer.exe'), str(self.root),
+            '--no-config', '--database', str(self.db), *args], env=env, capture_output=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stdout.decode(errors='replace'))
+        return result.stdout.decode('mbcs')
+
+    def update(self, *args):
+        result = subprocess.run(['powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass',
+            '-File', str(self.home / 'Update-Index.ps1'), '-PythonPath', sys.executable, *args],
+            capture_output=True, timeout=30)
+        self.assertEqual(result.returncode, 0, (result.stdout + result.stderr).decode(errors='replace'))
+
+    def test_update_backs_up_database_and_keeps_editable_configuration(self):
+        previous_config = self.config.read_bytes()
+        self.unit.write_text('unit Example; interface type TReplacement = class end; implementation end.')
+        self.update()
+        self.assertEqual(self.config.read_bytes(), previous_config)
+        progress = json.loads((self.home / 'local-index' / 'progress.json').read_text(encoding='utf-8'))
+        self.assertEqual(progress['status'], 'completed')
+        for database, wanted, absent in ((self.db, 'TReplacement', 'TOriginal'),
+                                         (Path(progress['backup']), 'TOriginal', 'TReplacement')):
+            with closing(sqlite3.connect(database)) as conn:
+                self.assertEqual(conn.execute('SELECT COUNT(*) FROM symbols WHERE name=?', [wanted]).fetchone()[0], 1)
+                self.assertEqual(conn.execute('SELECT COUNT(*) FROM symbols WHERE name=?', [absent]).fetchone()[0], 0)
+        digest = hashlib.sha256(self.db.read_bytes()).digest()
+        alternate = self.base / 'alternate sources.json'; shutil.copy2(self.config, alternate)
+        self.update('-InventoryOnly', '-Config', str(alternate))
+        self.assertEqual(hashlib.sha256(self.db.read_bytes()).digest(), digest)
+
+    def test_manifest_prunes_unselected_directories(self):
+        excluded = self.root / 'unselected'; excluded.mkdir()
+        (excluded / 'Ignored.pas').write_text('unit Ignored; interface type TIgnored = class end; implementation end.')
+        manifest = self.base / 'files.txt'; manifest.write_text(str(self.unit), encoding='utf-8')
+        env = os.environ.copy(); env['DELPHI_LOOKUP_FILE_LIST'] = str(manifest)
+        output = self.run_index(env, '--force')
+        self.assertIn('[SKIP] Excluded folder:', output)
+        with closing(sqlite3.connect(self.db)) as conn:
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM symbols WHERE name='TIgnored'").fetchone()[0], 0)
+
+    def test_forced_refresh_of_pas_include_preserves_other_owners(self):
+        owner = self.root / 'Owner.pas'; part = self.root / 'Part.pas'
+        part.write_text('type\n TIncluded = class\n end;')
+        owner.write_text('unit Owner; interface {$I Part.pas} implementation end.')
+        manifest = self.base / 'files.txt'
+        env = os.environ.copy(); env['DELPHI_LOOKUP_FILE_LIST'] = str(manifest)
+        for selected in (owner, part):
+            manifest.write_text(str(selected), encoding='utf-8')
+            self.run_index(env, '--force')
+        with closing(sqlite3.connect(self.db)) as conn:
+            self.assertEqual({row[0] for row in conn.execute(
+                "SELECT owner_file_path FROM symbols WHERE name='TIncluded'")}, {str(owner), str(part)})
+        part.write_text('type\n TIncluded = class\n FValue: Integer;\n end;')
+        self.run_index()
+        with closing(sqlite3.connect(self.db)) as conn:
+            self.assertEqual({row[0] for row in conn.execute(
+                "SELECT owner_file_path FROM symbols WHERE name='TIncluded'")}, {str(owner), str(part)})
+
+    @unittest.skipUnless(sys.platform == 'win32', 'Windows junction regression')
+    def test_directory_junctions_do_not_duplicate_external_sources(self):
+        import _winapi
+        outside = self.base / 'external'; outside.mkdir()
+        (outside / 'External.pas').write_text('unit External; interface type TExternal = class end; implementation end.')
+        junction = self.root / 'linked'
+        _winapi.CreateJunction(str(outside), str(junction))
+        self.addCleanup(lambda: os.rmdir(junction))
+        self.run_index(None, '--force')
+        with closing(sqlite3.connect(self.db)) as conn:
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM symbols WHERE name='TExternal'").fetchone()[0], 0)
+
+
+if __name__ == '__main__':
+    unittest.main()

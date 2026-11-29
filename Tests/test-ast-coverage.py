@@ -25,6 +25,13 @@ class ASTCoverageTest(unittest.TestCase):
             'Win32Only.pas': 'unit Win32Only; interface\n{$IFDEF WIN32}\ntype TWin32Only = class end;\n{$ENDIF}\nimplementation end.',
             'BrokenBody.pas': 'unit BrokenBody; interface\ntype TGoodDeclaration = class end;\nimplementation\nprocedure Broken; begin this is invalid Pascal end;\nend.',
             'MissingTerminator.pas': 'unit MissingTerminator;\ninterface\nprocedure Keep;\nimplementation\nprocedure Keep; begin end;\n',
+            'RepeatedLeaf.inc': '{$IFNDEF LEAF_INCLUDED}{$DEFINE LEAF_INCLUDED}type TLeaf = class end;{$ENDIF}',
+            'RecoveryIncludes.pas': 'unit RecoveryIncludes; interface type TPublic = class end;\n'
+                'implementation {$IF Declared(Unresolved)}{$ENDIF}\n'
+                '{$I RepeatedLeaf.inc}{$I RepeatedLeaf.inc} end.',
+            'GuardedIncludes.pas': 'unit GuardedIncludes; interface {$I RepeatedLeaf.inc}{$I RepeatedLeaf.inc} implementation end.',
+            'RoutineFragments.pas': 'function Compute: Integer;\nvar Value: Integer;\nbegin Value := 3; Result := Value; end;\n'
+                'procedure Reset;\nbegin end;',
         }
         for name, text in sources.items():
             (cls.root / name).write_text(text, encoding='utf-8')
@@ -93,6 +100,25 @@ class ASTCoverageTest(unittest.TestCase):
         row = self.rows['MissingTerminator.pas']
         self.assertIn('MissingTerminator.pas:6:1:', row['full_original_error'])
         self.assertIn('Keep', self.symbols('MissingTerminator.pas'))
+
+    def test_recovery_does_not_duplicate_shared_includes(self):
+        recovered = self.rows['RecoveryIncludes.pas']
+        self.assertEqual(recovered['full_mode'], 'interface')
+        self.assertIn('TPublic', self.symbols('RecoveryIncludes.pas'))
+        guarded = self.rows['GuardedIncludes.pas']
+        self.assertEqual(guarded['full_mode'], 'full')
+        self.assertEqual(sum(s['name'] == 'TLeaf' for s in guarded['full_symbols']), 1)
+
+    def test_standalone_routines_retain_implementation_and_original_lines(self):
+        row = self.rows['RoutineFragments.pas']
+        self.assertEqual(row['full_mode'], 'fragment-routines')
+        symbols = self.symbols('RoutineFragments.pas')
+        self.assertIn('Compute', symbols)
+        self.assertIn('Reset', symbols)
+        self.assertFalse(symbols['Compute']['declaration'])
+        self.assertEqual(symbols['Compute']['line'], 1)
+        self.assertEqual(symbols['Reset']['line'], 4)
+        self.assertNotIn('__lookup_fragment', symbols['Compute']['content'])
 
 
 if __name__ == '__main__':

@@ -237,6 +237,7 @@ var
   FolderName: string;
   NoIndexPath: string;
 begin
+  if OutsideIndexFolderList(AFolderPath) then Exit(True);
   FolderName := ExtractFileName(ExcludeTrailingPathDelimiter(AFolderPath));
 
   // Check for .noindex file
@@ -766,7 +767,8 @@ begin
     CleanupQuery.Connection := FConnection;
 
     // Get count of symbols to be deleted (for logging/debugging)
-    CleanupQuery.SQL.Text := 'SELECT COUNT(*) as cnt FROM symbols WHERE (file_path = :file_path OR owner_file_path = :file_path)';
+    CleanupQuery.SQL.Text := 'SELECT COUNT(*) as cnt FROM symbols WHERE '+
+      '(owner_file_path = :file_path OR (owner_file_path = '''' AND file_path = :file_path))';
     CleanupQuery.ParamByName('file_path').AsWideString := AFilePath;
     CleanupQuery.Open;
     DeletedSymbols := CleanupQuery.FieldByName('cnt').AsInteger;
@@ -778,7 +780,8 @@ begin
       try
         CleanupQuery.SQL.Text :=
           'DELETE FROM vec_embeddings ' +
-          'WHERE symbol_id IN (SELECT id FROM symbols WHERE (file_path = :file_path OR owner_file_path = :file_path))';
+          'WHERE symbol_id IN (SELECT id FROM symbols WHERE '+
+          '(owner_file_path = :file_path OR (owner_file_path = '''' AND file_path = :file_path)))';
         CleanupQuery.ParamByName('file_path').AsWideString := AFilePath;
         CleanupQuery.ExecSQL;
       except
@@ -789,7 +792,8 @@ begin
       try
         CleanupQuery.SQL.Text :=
           'DELETE FROM symbols_fts ' +
-          'WHERE rowid IN (SELECT id FROM symbols WHERE (file_path = :file_path OR owner_file_path = :file_path))';
+          'WHERE rowid IN (SELECT id FROM symbols WHERE '+
+          '(owner_file_path = :file_path OR (owner_file_path = '''' AND file_path = :file_path)))';
         CleanupQuery.ParamByName('file_path').AsWideString := AFilePath;
         CleanupQuery.ExecSQL;
       except
@@ -797,7 +801,8 @@ begin
       end;
 
       // Step 3: Remove symbols
-      CleanupQuery.SQL.Text := 'DELETE FROM symbols WHERE (file_path = :file_path OR owner_file_path = :file_path)';
+      CleanupQuery.SQL.Text := 'DELETE FROM symbols WHERE '+
+        '(owner_file_path = :file_path OR (owner_file_path = '''' AND file_path = :file_path))';
       CleanupQuery.ParamByName('file_path').AsWideString := AFilePath;
       CleanupQuery.ExecSQL;
     end;
@@ -846,7 +851,7 @@ begin
   try
     FQuery.SQL.Text :=
       'DELETE FROM vec_embeddings WHERE symbol_id IN ' +
-      '(SELECT id FROM symbols WHERE (file_path LIKE :pattern OR owner_file_path LIKE :pattern))';
+      '(SELECT id FROM symbols WHERE (owner_file_path LIKE :pattern OR (owner_file_path = '''' AND file_path LIKE :pattern)))';
     FQuery.ParamByName('pattern').AsWideString := FolderPattern;
     FQuery.ExecSQL;
   except
@@ -857,7 +862,7 @@ begin
   try
     FQuery.SQL.Text :=
       'DELETE FROM symbols_fts WHERE rowid IN ' +
-      '(SELECT id FROM symbols WHERE (file_path LIKE :pattern OR owner_file_path LIKE :pattern))';
+      '(SELECT id FROM symbols WHERE (owner_file_path LIKE :pattern OR (owner_file_path = '''' AND file_path LIKE :pattern)))';
     FQuery.ParamByName('pattern').AsWideString := FolderPattern;
     FQuery.ExecSQL;
   except
@@ -865,7 +870,7 @@ begin
   end;
 
   // Step 3: Delete symbols
-  FQuery.SQL.Text := 'DELETE FROM symbols WHERE (file_path LIKE :pattern OR owner_file_path LIKE :pattern)';
+  FQuery.SQL.Text := 'DELETE FROM symbols WHERE (owner_file_path LIKE :pattern OR (owner_file_path = '''' AND file_path LIKE :pattern))';
   FQuery.ParamByName('pattern').AsWideString := FolderPattern;
   FQuery.ExecSQL;
   ADeletedSymbols := FQuery.RowsAffected;

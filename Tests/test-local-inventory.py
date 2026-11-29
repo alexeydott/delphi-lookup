@@ -7,6 +7,7 @@ import sqlite3
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 spec = importlib.util.spec_from_file_location(
     'local_index', Path(__file__).resolve().parents[1] / 'Tools' / 'index-local-sources.py')
@@ -15,6 +16,88 @@ spec.loader.exec_module(index)
 
 
 class InventoryTest(unittest.TestCase):
+    def test_nested_and_duplicate_roots_are_collapsed_independent_of_order(self):
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp); source = base / 'source'; child = source / 'editor'; child.mkdir(parents=True)
+            unit = child / 'Example.pas'; unit.write_text('unit Example; interface implementation end.')
+            with patch.object(index, 'INSTALL', base / 'install'), patch.object(index, 'STATE', base / 'state'), \
+                 patch.object(index, 'ROOTS', [(str(child), 'user'), (str(source), 'user'), (str(source), 'user')]), \
+                 contextlib.redirect_stdout(io.StringIO()):
+                roots, manifest = index.prepare()
+            self.assertEqual(len(roots), 1)
+            self.assertEqual(roots[0]['path'], str(source))
+            self.assertEqual(manifest.read_text(encoding='utf-8').splitlines(), [str(unit)])
+
+    def test_library_preference_under_a_broad_parent_root(self):
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp); libraries = base / 'libraries'
+            older = libraries / 'devexpress' / 'dxvcl23' / 'source' / 'Grid.pas'
+            newer = libraries / 'devexpress' / 'dxvcl25' / 'source' / 'Grid.pas'
+            for number, path in enumerate((older, newer)):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(f'unit Grid; interface const Version = {number}; implementation end.')
+            with patch.object(index, 'INSTALL', base / 'install'), patch.object(index, 'STATE', base / 'state'), \
+                 patch.object(index, 'ROOTS', [(str(libraries), 'third_party')]), \
+                 contextlib.redirect_stdout(io.StringIO()):
+                _, manifest = index.prepare()
+            self.assertEqual(manifest.read_text(encoding='utf-8').splitlines(), [str(older)])
+
+    def test_private_configuration_validation_and_preference_order(self):
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            config = base / 'sources.json'
+            dx23 = base / 'devexpress' / 'dxvcl23' / 'source'
+            dx25 = base / 'devexpress' / 'dxvcl25' / 'source'
+            data = {'schemaVersion': 1, 'roots': [
+                {'path': str(dx25), 'category': 'third_party'},
+                {'path': str(dx23), 'category': 'third_party'}]}
+            config.write_text(json.dumps(data), encoding='utf-8-sig')
+            self.assertEqual(index.load_roots(config), [(str(dx23), 'third_party'), (str(dx25), 'third_party')])
+            for invalid in ({}, {'schemaVersion': 2, 'roots': []},
+                            {'schemaVersion': 1, 'roots': []},
+                            {'schemaVersion': 1, 'roots': [{'path': 'relative', 'category': 'user'}]},
+                            {'schemaVersion': 1, 'roots': [{'path': str(base), 'category': 'unknown'}]}):
+                config.write_text(json.dumps(invalid), encoding='utf-8')
+                with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                    index.load_roots(config)
+
+    def test_publishing_keeps_the_previous_database_as_a_backup(self):
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp); state = base / 'local-index'; state.mkdir()
+            live = base / 'delphi_symbols.db'; working = state / 'working.db'
+            with contextlib.closing(sqlite3.connect(live)) as conn:
+                conn.execute('CREATE TABLE original_marker(value TEXT)')
+                conn.execute("INSERT INTO original_marker VALUES ('previous snapshot')"); conn.commit()
+            with contextlib.closing(sqlite3.connect(working)) as conn:
+                conn.executescript('''CREATE TABLE symbols(id INTEGER PRIMARY KEY, type TEXT, file_path TEXT);
+                    CREATE VIRTUAL TABLE symbols_fts USING fts5(name);
+                    INSERT INTO symbols VALUES(1,'unit','Example.pas');''')
+            progress = {}
+            with patch.object(index, 'INSTALL', base), patch.object(index, 'STATE', state), \
+                 patch.object(index, 'prune_excluded_paths'), patch.object(index, 'add_file_fallbacks', return_value=[]):
+                index.publish_working([], progress)
+            self.assertEqual(progress['status'], 'completed')
+            with contextlib.closing(sqlite3.connect(progress['backup'])) as conn:
+                self.assertEqual(conn.execute('SELECT value FROM original_marker').fetchone(), ('previous snapshot',))
+            with contextlib.closing(sqlite3.connect(live)) as conn:
+                self.assertEqual(conn.execute('SELECT type FROM symbols').fetchone(), ('unit',))
+            self.assertFalse(working.exists())
+
+    def test_failed_validation_preserves_the_live_database(self):
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp); state = base / 'local-index'; state.mkdir()
+            live = base / 'delphi_symbols.db'; live.write_bytes(b'unchanged live snapshot')
+            with contextlib.closing(sqlite3.connect(state / 'working.db')) as conn:
+                conn.executescript('''CREATE TABLE symbols(id INTEGER PRIMARY KEY, type TEXT, file_path TEXT);
+                    CREATE VIRTUAL TABLE symbols_fts USING fts5(name);''')
+            roots = [{'path': str(base / 'source'), 'files': [str(base / 'source' / 'Missing.pas')]}]
+            with patch.object(index, 'INSTALL', base), patch.object(index, 'STATE', state), \
+                 patch.object(index, 'prune_excluded_paths'), patch.object(index, 'add_file_fallbacks', return_value=[]):
+                with self.assertRaisesRegex(RuntimeError, 'missing from the index'):
+                    index.publish_working(roots, {})
+            self.assertEqual(live.read_bytes(), b'unchanged live snapshot')
+            self.assertFalse(list(state.glob('before-local-*.db')))
+
     def test_file_fallback_is_searchable_and_idempotent(self):
         with tempfile.TemporaryDirectory() as temp:
             base = Path(temp)
@@ -66,6 +149,22 @@ class InventoryTest(unittest.TestCase):
                 self.assertEqual(c.execute('SELECT COUNT(*) FROM indexed_files').fetchone()[0], 3)
             finally:
                 c.close()
+
+    def test_pruning_removes_excluded_owners_and_preserves_physical_includes(self):
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp); root = base / 'source'; db = base / 'symbols.db'
+            keep = str(root / 'Keep.pas'); removed = str(root / 'Removed.pas')
+            include = str(root / 'Shared.pas')
+            with contextlib.closing(sqlite3.connect(db)) as conn:
+                conn.executescript('''CREATE TABLE symbols(id INTEGER PRIMARY KEY,file_path TEXT,owner_file_path TEXT);
+                    CREATE TABLE scope_graph_files(owner_file_path TEXT,file_path TEXT);''')
+                conn.executemany('INSERT INTO symbols(file_path,owner_file_path) VALUES(?,?)',
+                                 [(keep, keep), (include, keep), (include, removed), (removed, removed)])
+                conn.execute('INSERT INTO scope_graph_files VALUES(?,?)', [removed, include]); conn.commit()
+            self.assertEqual(index.prune_excluded_paths(db, [{'path': str(root), 'files': [keep]}]), [removed])
+            with contextlib.closing(sqlite3.connect(db)) as conn:
+                self.assertEqual(conn.execute('SELECT file_path FROM symbols ORDER BY id').fetchall(), [(keep,), (include,)])
+                self.assertEqual(conn.execute('SELECT COUNT(*) FROM scope_graph_files').fetchone()[0], 0)
 
     def test_curated_sources(self):
         with tempfile.TemporaryDirectory() as temp:

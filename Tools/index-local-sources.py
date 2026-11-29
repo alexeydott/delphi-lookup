@@ -14,19 +14,7 @@ from contextlib import closing
 
 INSTALL = Path(os.environ.get('DELPHI_LOOKUP_HOME', r'D:\Embarcadero RAD Studio\23.0\tools\delphi-lookup'))
 STATE = INSTALL / 'local-index'
-ROOTS = [
-    (r'D:\projects\externals\devexpress\dxvcl23\source', 'third_party'),
-    (r'D:\projects\externals\devexpress\dxvcl25\source', 'third_party'),
-    *[(str(Path(r'D:\projects\externals') / name), 'third_party') for name in [
-        r'delphihtmlcomponents\source', r'delphihtmlcomponents\source\editor',
-        'emfconverter', 'RtlExtentions', 'graphics32']],
-    *[(str(Path(r'D:\projects\mappl_sources') / name), 'user') for name in [
-        'administration', 'booleanRules', 'CouchConnection', 'DBALib', 'gdal',
-        'graph', 'Mappl', 'MapplBase', 'MapplGDAL', 'MapplPROJ', 'MapplWebMaps',
-        'medial', 'simpleUpdater', 'sqlChecker', 'TicketsEngine', 'uni', 'unis', 'webMaps']],
-    *[(str(Path(r'D:\projects\mappl_transport\src') / name), 'user') for name in [
-        'import', 'services', 'misc', 'core', 'cards', 'navElements', 'copyandrun']],
-]
+ROOTS = []  # Loaded from private installation state; never embed project paths here.
 EXCLUDED_DIRS = {'.git', '.svn', '.hg', '__history', '__recovery', 'backup',
     'backups', 'bak', 'old', 'archive', 'archives', 'win32', 'win64', 'debug',
     'release', '__dcu_cache', '.vs', '.idea', 'node_modules', '$recycle.bin'}
@@ -46,6 +34,28 @@ def write_json(path, value):
     temp = path.with_suffix(path.suffix + '.tmp')
     temp.write_text(json.dumps(value, ensure_ascii=False, indent=2), encoding='utf-8')
     temp.replace(path)
+
+def load_roots(config):
+    """Read the complete source selection without executing configuration code."""
+    data = json.loads(Path(config).read_text(encoding='utf-8-sig'))
+    if not isinstance(data, dict) or data.get('schemaVersion') != 1:
+        raise ValueError('Source configuration requires schemaVersion 1')
+    entries = data.get('roots')
+    if not isinstance(entries, list) or not entries:
+        raise ValueError('Source configuration requires a nonempty roots list')
+    roots = []
+    for entry in entries:
+        if not isinstance(entry, dict) or not isinstance(entry.get('path'), str) or not entry['path'].strip():
+            raise ValueError('Each source root requires a nonempty absolute path')
+        path = os.path.expandvars(entry['path'])
+        if not Path(path).is_absolute():
+            raise ValueError('Source roots must use absolute paths')
+        category = entry.get('category')
+        if category not in ('stdlib', 'third_party', 'user'):
+            raise ValueError('Source category must be stdlib, third_party or user')
+        roots.append((str(Path(path)), category))
+    # Selection order must not accidentally invert the supported library preference.
+    return sorted(roots, key=lambda item: 'devexpress\\dxvcl25\\' in item[0].lower())
 
 def add_file_fallbacks(database, roots):
     """Retain searchable source text when AST extraction produced no symbols."""
@@ -96,13 +106,20 @@ def add_file_fallbacks(database, roots):
 def prepare():
     STATE.mkdir(parents=True, exist_ok=True)
     roots, excluded, seen_paths = [], [], set()
+    preferred_units = {}
+    for source, _ in ROOTS:
+        if not Path(source).is_dir():
+            raise FileNotFoundError(source)
     for source, category in ROOTS:
         path = Path(source)
-        if not path.is_dir():
-            raise FileNotFoundError(source)
-        parent = next((r for r in roots if key(path).startswith(key(r['path']) + os.sep)), None)
+        ancestors = [candidate for candidate, _ in ROOTS
+                     if key(path).startswith(key(candidate) + os.sep)]
+        parent = min(ancestors, key=lambda item: len(key(item)), default=None)
+        duplicate = next((r for r in roots if key(path) == key(r['path'])), None)
         if parent:
-            excluded.append({'path': source, 'reason': 'nested_root', 'canonical': parent['path']})
+            excluded.append({'path': source, 'reason': 'nested_root', 'canonical': parent})
+        elif duplicate:
+            excluded.append({'path': source, 'reason': 'duplicate_root', 'canonical': duplicate['path']})
         else:
             roots.append({'path': source, 'category': category, 'files': []})
 
@@ -117,10 +134,6 @@ def prepare():
                 hashes.setdefault(sha(path), path)
 
     for root in roots:
-        devexpress23 = 'devexpress\\dxvcl23\\' in root['path'].lower()
-        devexpress25 = 'devexpress\\dxvcl25\\' in root['path'].lower()
-        if devexpress23:
-            preferred_units = {}
         for folder, dirs, files in os.walk(root['path']):
             dirs.sort(key=str.casefold)
             if (Path(folder) / '.noindex').exists():
@@ -136,6 +149,8 @@ def prepare():
                 if not name.lower().endswith('.pas'):
                     continue
                 path = str(Path(folder) / name)
+                devexpress23 = 'devexpress\\dxvcl23\\' in path.lower()
+                devexpress25 = 'devexpress\\dxvcl25\\' in path.lower()
                 reason = None
                 if key(path) in seen_paths:
                     reason = 'duplicate_path'
@@ -181,13 +196,17 @@ def prune_excluded_paths(database, roots):
     allowed = {key(path) for root in roots for path in root['files']}
     with closing(sqlite3.connect(database)) as connection:
         tables = {r[0] for r in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        stale = [path for (path,) in connection.execute('SELECT DISTINCT file_path FROM symbols')
-                 if key(path) not in allowed and Path(path).suffix.lower() != '.inc'
+        has_owner = any(r[1] == 'owner_file_path' for r in connection.execute('PRAGMA table_info(symbols)'))
+        owner = "COALESCE(NULLIF(owner_file_path,''),file_path)" if has_owner else 'file_path'
+        stale = [path for (path,) in connection.execute(f'SELECT DISTINCT {owner} FROM symbols')
+                 if key(path) not in allowed and (has_owner or Path(path).suffix.lower() != '.inc')
                  and any(key(path).startswith(key(root['path']) + os.sep) for root in roots)]
         for path in stale:
             if 'vec_embeddings' in tables:
-                connection.execute('DELETE FROM vec_embeddings WHERE rowid IN (SELECT id FROM symbols WHERE file_path=?)', (path,))
-            connection.execute('DELETE FROM symbols WHERE file_path=?', (path,))
+                connection.execute(f'DELETE FROM vec_embeddings WHERE symbol_id IN (SELECT id FROM symbols WHERE {owner}=?)', (path,))
+            connection.execute(f'DELETE FROM symbols WHERE {owner}=?', (path,))
+            if 'scope_graph_files' in tables:
+                connection.execute('DELETE FROM scope_graph_files WHERE owner_file_path=?', (path,))
             for table in ('indexed_files', 'file_hashes'):
                 if table in tables:
                     connection.execute(f'DELETE FROM {table} WHERE file_path=?', (path,))
@@ -212,7 +231,13 @@ def publish_working(roots, progress):
         allowed = {key(path) for root in roots for path in root['files']}
         batch_paths = {key(path) for path in actual_paths if any(
             key(path).startswith(key(root['path']) + os.sep) for root in roots)}
-        included_dependencies = {path for path in batch_paths - allowed if Path(path).suffix.lower() == '.inc'}
+        has_owner = any(r[1] == 'owner_file_path' for r in connection.execute('PRAGMA table_info(symbols)'))
+        if has_owner:
+            included_dependencies = {key(path) for path, owner in connection.execute(
+                'SELECT DISTINCT file_path,owner_file_path FROM symbols')
+                if owner and key(owner) in allowed and key(path) not in allowed}
+        else:
+            included_dependencies = {path for path in batch_paths - allowed if Path(path).suffix.lower() == '.inc'}
         unexpected = sorted(batch_paths - allowed - included_dependencies)
         if unexpected:
             raise RuntimeError(f'Excluded paths found in index: {unexpected[:10]}')
@@ -236,7 +261,8 @@ def publish_working(roots, progress):
     with closing(sqlite3.connect(live_db)) as connection:
         connection.execute('PRAGMA wal_checkpoint(TRUNCATE)')
         connection.execute('PRAGMA journal_mode=DELETE')
-    backup = STATE / ('before-local-' + time.strftime('%Y%m%d-%H%M%S') + '.db')
+    backup = STATE / ('before-local-' + time.strftime('%Y%m%d-%H%M%S') +
+                      f'-{time.time_ns() % 1_000_000_000:09d}.db')
     live_db.replace(backup)
     try:
         working_db.replace(live_db)
@@ -284,10 +310,14 @@ def run(roots, manifest, force=False):
         write_json(STATE / 'progress.json', progress)
 
 def main():
+    global ROOTS
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--config', type=Path, default=STATE / 'sources.json',
+                        help='Private source roots JSON (default: local-index/sources.json)')
     parser.add_argument('--inventory-only', action='store_true')
     parser.add_argument('--force', action='store_true', help='Full parse with per-buffer checkpoints')
     args = parser.parse_args()
+    ROOTS = load_roots(args.config)
     STATE.mkdir(parents=True, exist_ok=True)
     with (STATE / 'update.lock').open('a+b') as lock:
         if lock.tell() == 0:
